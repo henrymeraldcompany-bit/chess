@@ -176,3 +176,37 @@ test('existing account never shows profile creation during a failed read and rec
  await context.setOffline(false);
  await expect(page.getByRole('heading',{name:'Restore QA'})).toBeVisible();
 });
+
+test('Firebase sign-in persists across reload and closing and reopening the browser, and explicit sign-out works',async({baseURL})=>{
+ test.skip(process.env.E2E_WORKER!=='true','Requires actual Cloudflare Worker and Firebase emulator');
+ const {chromium}=await import('@playwright/test'),{mkdtemp,rm}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+ const userDataDir=await mkdtemp(join(tmpdir(),'gozie-auth-persist-'));
+ const handle='persistent'+Date.now().toString().slice(-8),email=handle+'@example.test',password='Test-only-12345';
+ const open=()=>chromium.launchPersistentContext(userDataDir,{headless:true,baseURL,viewport:{width:390,height:844},...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage']}:{} )});
+ let context;
+ const pageFor=async()=>{context=await open();const page=context.pages()[0]||await context.newPage();await page.goto('/#profile');return page};
+ try{
+  let page=await pageFor();
+  await page.getByRole('button',{name:'New player? Create account'}).click();
+  await page.getByLabel('Email',{exact:true}).fill(email);await page.getByLabel('Password',{exact:true}).fill(password);
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await page.getByLabel('Username').fill(handle);await page.getByLabel('Display name').fill('Persistent QA');await page.getByLabel('Country').selectOption('NG');await page.getByRole('button',{name:'Create profile'}).click();
+  await expect(page.getByRole('heading',{name:'Persistent QA'})).toBeVisible();
+  // Inspect key names only, never the credential values.
+  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('firebase:authUser:')))).toBe(true);
+  await page.reload();await expect(page.getByRole('heading',{name:'Persistent QA'})).toBeVisible();
+  await expect(page.locator('#profile-form')).toHaveCount(0);
+  await context.close();context=null;
+  page=await pageFor();await expect(page.getByRole('heading',{name:'Persistent QA'})).toBeVisible();await expect(page.locator('#profile-form')).toHaveCount(0);
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+  await context.close();context=null;
+  page=await pageFor();await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+  await page.getByLabel('Email',{exact:true}).fill(email);await page.getByLabel('Password',{exact:true}).fill('wrong-password');
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page.locator('.auth-notice')).toContainText(/incorrect|could not sign in/i);
+  await expect(page.getByLabel('Email',{exact:true})).toHaveValue(email);
+  await page.getByLabel('Password',{exact:true}).fill(password);await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Persistent QA'})).toBeVisible();
+  await expect(page.locator('#profile-form')).toHaveCount(0);
+ }finally{if(context)await context.close();await rm(userDataDir,{recursive:true,force:true})}
+});

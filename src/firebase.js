@@ -1,8 +1,9 @@
 import {createGoogleSignIn,useGoogleRedirect,needsGoogleAlias} from './google-auth.js';
+import {canUseLocalStorage,createSessionPreparation} from './auth-session.js';
 import {restoreProfile,bounded,validProfile} from './profile-restore.js';
 import {createRankedClient} from './ranked-worker.js';
 import {initializeApp} from 'firebase/app';
-import {getAuth,connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,onAuthStateChanged} from 'firebase/auth';
+import {initializeAuth,browserLocalPersistence,indexedDBLocalPersistence,browserSessionPersistence,browserPopupRedirectResolver,setPersistence,connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,onAuthStateChanged} from 'firebase/auth';
 import {getFirestore,connectFirestoreEmulator,doc,getDoc,getDocFromServer,query,collection,where,orderBy,limit,getDocs,onSnapshot,runTransaction,serverTimestamp} from 'firebase/firestore';
 import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/functions';
 const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
@@ -12,15 +13,33 @@ const workerEnabled=!!workerUrl&&(!emulated||local);
 export const computerRankedEnabled=workerEnabled;
 export const rankedEnabled=workerEnabled||emulated||import.meta.env.VITE_RANKED_ENABLED==='true';
 const app=initializeApp(emulated?{apiKey:'demo-gozie-chess-key',authDomain:'demo-gozie-chess.firebaseapp.com',projectId:'demo-gozie-chess',appId:'1:000000000000:web:gozie'}:{apiKey:'AIzaSyAaWfHCE7QRRKxEtkEMFExqa5grDa2urfE',authDomain:location.hostname==='gozie-chess.web.app'?'gozie-chess.web.app':'gozie-chess.firebaseapp.com',projectId:'gozie-chess',storageBucket:'gozie-chess.firebasestorage.app',messagingSenderId:'125086254573',appId:'1:125086254573:web:c7c61d16b39baea8e9d3e4'});
-export const auth=getAuth(app),db=getFirestore(app),functions=getFunctions(app,'us-central1');
+export const googleRequiresAlias=needsGoogleAlias(location.hostname,import.meta.env.VITE_GOOGLE_PRIMARY_CALLBACK_READY==='true');
+const redirectHere=!emulated&&!googleRequiresAlias&&useGoogleRedirect(location.hostname);
+// Prefer durable local browser storage for the PWA. Firebase still discovers
+// and migrates its prior IndexedDB session; all storage and credentials remain
+// managed by Firebase Auth. Do not initialize cross-origin redirect helpers
+// on the GitHub/custom alias where Google never returns.
+export const auth=initializeAuth(app,{persistence:[browserLocalPersistence,indexedDBLocalPersistence,browserSessionPersistence],...(redirectHere?{popupRedirectResolver:browserPopupRedirectResolver}:{})}),db=getFirestore(app),functions=getFunctions(app,'us-central1');
 if(emulated){connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});connectFirestoreEmulator(db,'127.0.0.1',8080);connectFunctionsEmulator(functions,'127.0.0.1',5001)}
 const ranked=workerEnabled?createRankedClient(auth,workerUrl.replace(/\/$/,'')):null;
-export const googleRequiresAlias=needsGoogleAlias(location.hostname,import.meta.env.VITE_GOOGLE_PRIMARY_CALLBACK_READY==='true');
-const googleProvider=()=>{const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});return provider};
-export const google=createGoogleSignIn({preferRedirect:!emulated&&useGoogleRedirect(location.hostname),redirect:()=>signInWithRedirect(auth,googleProvider()),popup:()=>signInWithPopup(auth,googleProvider())});
-export async function emailLogin(email,password,signup){if(signup){const result=await createUserWithEmailAndPassword(auth,email,password);await sendEmailVerification(result.user);return result}return signInWithEmailAndPassword(auth,email,password)}
+const prepareSession=createSessionPreparation({ready:()=>auth.authStateReady(),localAvailable:()=>{try{return canUseLocalStorage(window.localStorage)}catch{return false}},setLocal:()=>setPersistence(auth,browserLocalPersistence)});
+export const sessionPreparation=prepareSession();
+let sessionRefresh=null,lastSessionRefresh=0;
+export function refreshSession(){const user=auth.currentUser;if(!user||!navigator.onLine)return Promise.resolve();if(sessionRefresh)return sessionRefresh;if(Date.now()-lastSessionRefresh<30000)return Promise.resolve();lastSessionRefresh=Date.now();sessionRefresh=user.getIdToken().catch(()=>{}).finally(()=>{sessionRefresh=null});return sessionRefresh}
+const googleProvider=()=>new GoogleAuthProvider();
+export const google=createGoogleSignIn({preferRedirect:redirectHere,redirect:async()=>{await prepareSession();return signInWithRedirect(auth,googleProvider(),browserPopupRedirectResolver)},popup:()=>signInWithPopup(auth,googleProvider(),browserPopupRedirectResolver)});
+export const restoreGoogleRedirect=()=>redirectHere?getRedirectResult(auth,browserPopupRedirectResolver):Promise.resolve(null);
+export async function emailLogin(email,password,signup){
+ await prepareSession();
+ if(signup){
+  const result=await createUserWithEmailAndPassword(auth,email,password);
+  let verificationSent=true;try{await sendEmailVerification(result.user)}catch{verificationSent=false}
+  return {user:result.user,verificationSent};
+ }
+ return signInWithEmailAndPassword(auth,email,password);
+}
 export const resetPassword=email=>sendPasswordResetEmail(auth,email);
-export {signOut,onAuthStateChanged,getRedirectResult,sendEmailVerification};
+export {signOut,onAuthStateChanged,sendEmailVerification};
 const showUnrated=p=>p&&p.games===0?{...p,rating:0}:p;
 export const getProfile=async uid=>{
  const ensureIdentity=()=>{if(auth.currentUser?.uid!==uid)throw Error('Account changed.');};

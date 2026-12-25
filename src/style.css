@@ -184,3 +184,12 @@ body{background:radial-gradient(ellipse at 80% 0%,#243c2a 0%,#101710 58%);line-h
  .rated-options .rated-setting select{font-size:14px}
 }
 @media(max-width:340px){.rated-options.card{padding:12px}.rated-badge{font-size:10px;padding:6px 8px}.rated-score strong{font-size:1.9rem}.rated-score span{font-size:11px}}
+
+/* Sign-in retains its place during asynchronous Firebase restoration. */
+.auth-card .google-signin{display:flex;align-items:center;justify-content:center;gap:10px;font-weight:750;min-height:46px;background:#243429;border-color:#597359}
+.google-letter{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:#f7f8f7;color:#4285f4;font-size:17px;font-weight:800}
+.auth-divider{display:flex;align-items:center;gap:10px;color:#9dae9e;font-size:12px}
+.auth-divider:before,.auth-divider:after{content:'';flex:1;height:1px;background:var(--border)}
+.auth-notice{line-height:1.5}
+.auth-persistence-hint{line-height:1.45;color:#bac8b9}
+.auth-card label{display:grid;gap:6px}
