@@ -9,7 +9,8 @@ const icons={Play:'♟',Online:'⚡',Leaderboard:'♜',Profile:'♔',Learn:'✦'
 const pieces={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};const pieceNames={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
 let g=new Chess(),selected=null,flipped=false,level=1,mode='bot',playerColor='w',minutes=10,clock={w:600000,b:600000},clockAt=Date.now(),running=false,view='Play',bot=null,botBusy=false,seq=0,match=null,matchUnsub=null,user=null,profile=null,authMode='signin',challenges=[],outgoing=[],games=[],subs=[],leader=[],searchResults=[],searchText='',installEvent=null,notice='',history=[],localResult=null,playTab='levels',series='practice',tournament={completed:0},gameStarted=false;
 let googleBusy=false;
-const googleAliasArrival=location.hostname==='gozie-chess.firebaseapp.com'&&location.hash==='#google-signin';
+const googleAliasArrival=location.hostname==='gozie-chess.firebaseapp.com'&&(location.hash==='#google-signin'||new URLSearchParams(location.search).get('google')==='1');
+if(googleAliasArrival){const clean=new URL(location.href);clean.searchParams.delete('google');clean.hash='#profile';window.history.replaceState(window.history.state,'',clean)}
 try{history=JSON.parse(localStorage.getItem('gozie-history')||'[]');if(!Array.isArray(history))history=[]}catch{}
 try{tournament=normaliseTournamentProgress(JSON.parse(localStorage.getItem('gozie-tournament-v1')||'{}'))}catch{}
 const toast=s=>{const old=$('toast');old?.remove();const div=document.createElement('div');div.className='toast';div.id='toast';div.textContent=s;document.body.append(div);setTimeout(()=>div.remove(),5000)};
@@ -129,7 +130,7 @@ function squareClick(s){if(view!=='Game')return;const p=g.get(s);if(selected&&se
 async function openMatch(id){if(match?.status==='active'&&match.id!==id){toast('Finish the current match first.');return}matchUnsub?.();bot?.terminate();botBusy=false;seq++;mode='online';series='practice';gameRouteId=match?.id===id&&gameRouteId?gameRouteId:crypto.randomUUID();navigate('Game',{replace:view==='Game',renderNow:false});matchUnsub=cloud.watchGame(id,d=>{match=d;g=gameFrom(d.moves||[]);clock={...d.clocks};flipped=d.black.uid===user?.uid;selected=null;running=false;render();if(d.status==='finished'&&user)cloud.getProfile(user.uid).then(p=>{profile=p;render()}).catch(()=>{})},err)}
 async function startGoogleSignIn(){
  if(googleBusy)return;
- if(cloud.googleRequiresAlias){location.assign('https://gozie-chess.firebaseapp.com/#google-signin');return}
+ if(cloud.googleRequiresAlias){location.assign('https://gozie-chess.firebaseapp.com/?google=1#profile');return}
  googleBusy=true;render();try{await cloud.google()}catch(e){toast(googleSignInMessage(e));console.warn('Google sign-in:',e.code||'unknown')}finally{googleBusy=false;render()}
 }
 async function loadLeaderboard(){try{leader=await cloud.topPlayers();render()}catch(e){err(e)}}
