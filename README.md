@@ -28,3 +28,11 @@ The Cloudflare Worker configuration in `wrangler.toml` uses a SQLite-backed Dura
 
 ### Google OAuth callback
 The default authorized Google return URI is `https://gozie-chess.firebaseapp.com/__/auth/handler`. Until the Google Cloud OAuth client also authorizes `https://gozie-chess.web.app/__/auth/handler`, the web.app Google button uses the official firebaseapp.com host; email login is unchanged. Both hosts use the same online accounts and ratings, but local browser storage (practice history and tournament progress) is origin-specific. Once the project's Google Auth Platform web client has the web.app return URI, verify the real Google chooser and build with `VITE_GOOGLE_PRIMARY_CALLBACK_READY=true` alongside the ranked Worker URL to keep sign-in on web.app.
+
+## GitHub Pages
+The `Publish GOZIE CHESS to GitHub Pages` workflow deploys the same PWA, not a separate game, to `https://henrymeraldcompany-bit.github.io/chess/`. GitHub Pages must use **GitHub Actions** as the source. The workflow runs on updates to main and can be run manually. It uses no deployment secret and keeps Firebase and Cloudflare on the existing free plans.
+
+The build uses `BASE_PATH=/chess/` and the same production ranked Worker URL. The service worker, manifest, engine, and assets are scoped to `/chess/`; ranks and online account data are shared. Browser sign-in sessions, practice history and offline tournament progress are origin-specific. Email login works directly on Pages; Google sign-in opens the official Firebase host, where the player continues using the same online account. The Pages hostname must be listed in Firebase Auth's authorized domains and in the Worker origin allowlist.
+
+To verify the Pages build locally:
+`BASE_PATH=/chess/ VITE_RANKED_WORKER_URL=https://gozie-chess-ranked.gozielive.workers.dev npm run build`, then `E2E_BASE_PATH=/chess/ npx playwright test e2e/pages.spec.js`.

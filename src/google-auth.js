@@ -1,7 +1,7 @@
 // Same-origin Firebase Hosting supports a full-page OAuth round trip, avoiding
 // Android popup cancellation, blocked popups, and mobile PWA popup quirks.
 export function needsGoogleAlias(hostname,primaryCallbackReady=false){
- return hostname==='gozie-chess.web.app'&&!primaryCallbackReady;
+ return hostname==='henrymeraldcompany-bit.github.io'||(hostname==='gozie-chess.web.app'&&!primaryCallbackReady);
 }
 export function useGoogleRedirect(hostname){
  return hostname==='gozie-chess.web.app'||hostname==='gozie-chess.firebaseapp.com';
@@ -21,7 +21,7 @@ export function googleSignInMessage(error){
  case 'auth/cancelled-popup-request':
  case 'auth/popup-closed-by-user':return 'Google sign-in was closed. Please try again.';
  case 'auth/popup-blocked':return 'Google sign-in was blocked. Open GOZIE CHESS in your browser and try again.';
- case 'auth/unauthorized-domain':return 'Google sign-in is not available on this address. Open gozie-chess.web.app.';
+ case 'auth/unauthorized-domain':return 'Google sign-in is not available on this address. Open gozie-chess.firebaseapp.com.';
  case 'auth/network-request-failed':return 'Check your internet connection and try signing in again.';
  case 'auth/account-exists-with-different-credential':return 'An account already uses this email. Sign in using your original method first.';
  default:return 'Google sign-in could not finish. Please try again, or use email sign-in.';

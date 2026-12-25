@@ -1,10 +1,10 @@
 import {DurableObject} from 'cloudflare:workers';
 import {createRemoteJWKSet,jwtVerify,decodeJwt} from 'jose';
 import {RankedStore,assert} from './core.js';
+import {originAllowed} from './origins.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...headers}});
 const error=e=>json({error:e.status?e.message:'Server temporarily unavailable'},e.status||500);
-function originAllowed(req,env){const origin=req.headers.get('Origin');return ['https://gozie-chess.web.app','https://gozie-chess.firebaseapp.com'].includes(origin)||(env.TEST_MODE==='true'&&origin==='http://127.0.0.1:4173')}
 function cors(res,origin){const h=new Headers(res.headers);h.set('Access-Control-Allow-Origin',origin);h.set('Vary','Origin');h.set('Access-Control-Allow-Headers','Authorization, Content-Type');h.set('Access-Control-Allow-Methods','POST, OPTIONS');return new Response(res.body,{status:res.status,headers:h})}
 async function authenticate(req,env){
  const header=req.headers.get('Authorization')||'';assert(header.startsWith('Bearer ')&&header.length<10000,'Sign in first',401);const token=header.slice(7);
