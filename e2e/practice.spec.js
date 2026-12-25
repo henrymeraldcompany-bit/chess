@@ -89,3 +89,61 @@ test('tournament requires a win and persists each unlock across reload',async({p
  await page.locator('[data-level="40"][data-series=practice]').click();
  await expect(page.locator('.count')).toHaveText('4000');
 });
+
+test.describe('Android-style system navigation',()=>{
+ test.use({viewport:{width:360,height:780},isMobile:true,hasTouch:true});
+ test('Back and Forward restore nested screens and the existing board',async({page})=>{
+  await page.goto('/');
+  await expect(page.locator('#splash')).toHaveCount(0);
+  const nav=name=>page.locator('.mobile-nav [data-nav='+name+']');
+  await nav('Online').click();
+  await expect(page).toHaveURL(/#online$/);
+  await page.getByRole('button',{name:'Your account'}).click();
+  await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+  await page.getByRole('button',{name:'New player? Create account'}).click();
+  await expect(page).toHaveURL(/#signup$/);
+  await page.goBack();
+  await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/#online$/);
+  await page.goBack();
+  await expect(page.getByRole('heading',{name:'All 40 levels'})).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(/#online$/);
+  await page.goBack();
+  await page.getByRole('button',{name:'Tournament Unlock the next stage'}).click();
+  await expect(page).toHaveURL(/#tournament$/);
+  await page.locator('[data-level="1"][data-series=tournament]').click();
+  await expect(page).toHaveURL(/#game$/);
+  await expect(page.locator('.board .sq')).toHaveCount(64);
+  await page.locator('[data-square=e2]').click();
+  await page.locator('[data-square=e4]').click();
+  await expect(page.locator('.moves span').nth(2)).not.toHaveText('');
+  await page.goBack();
+  await expect(page.getByRole('heading',{name:'The GOZIE Cup'})).toBeVisible();
+  await page.goForward();
+  await expect(page.locator('.moves')).toContainText('e4');
+  await page.goBack();
+  await expect(page.getByRole('heading',{name:'The GOZIE Cup'})).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading',{name:'All 40 levels'})).toBeVisible();
+ });
+ test('Back dismisses pawn promotion before leaving the board',async({page})=>{
+  await page.goto('/');
+  await expect(page.locator('#splash')).toHaveCount(0);
+  await page.getByRole('button',{name:'Two players',exact:true}).click();
+  async function move(f,t){await page.locator('[data-square='+f+']').click();await page.locator('[data-square='+t+']').click()}
+  for(const [f,t] of [['a2','a4'],['h7','h5'],['a4','a5'],['h5','h4'],['a5','a6'],['h4','h3'],['a6','b7'],['h3','g2']])await move(f,t);
+  await move('b7','a8');
+  await expect(page.getByRole('dialog',{name:'Promote your pawn'})).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.board .sq')).toHaveCount(64);
+  await expect(page.locator('[data-square=b7] .piece')).toBeVisible();
+  await page.locator('[data-square=a8]').click();
+  await page.getByRole('button',{name:'Promote to queen'}).click();
+  await expect(page.locator('[data-square=a8] .piece')).toHaveText('♛');
+  await page.goBack();
+  await expect(page.getByRole('heading',{name:'All 40 levels'})).toBeVisible();
+ });
+});
