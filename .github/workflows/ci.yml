@@ -16,7 +16,29 @@ jobs:
       - run: npm run build
       - run: npm ci --prefix functions
       - run: node --check functions/index.js
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test e2e/practice.spec.js
       - uses: actions/upload-artifact@v4
         with:
           name: gozie-chess-pwa
           path: dist
+
+  multiplayer-emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - run: npm ci
+      - run: npm ci --prefix functions
+      - run: npx playwright install --with-deps chromium
+      - run: VITE_USE_EMULATORS=true npm run build
+      - run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-gozie-chess --only auth,firestore,functions "npx playwright test e2e/online.spec.js"
+        env:
+          E2E_EMULATORS: 'true'

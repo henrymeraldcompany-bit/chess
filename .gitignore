@@ -4,3 +4,5 @@ public/engine/
 .firebase/
 .env*
 *.log
+playwright-report/
+test-results/

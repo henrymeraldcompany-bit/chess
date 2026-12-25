@@ -10,12 +10,12 @@ Project gozie-chess. Email/password and Google providers are configured. The web
 
 - Enable Standard Firestore in an appropriate region, starting in locked mode.
 - Deploy firestore.rules before signup. They reserve a canonical handle transactionally alongside a profile, allow participant-only game reads, and forbid browser writes to ranked games, challenges and ratings.
-- Deploy functions/ (Node 22) for challenge creation/acceptance, validated moves and clocks, resignation, timeout and exactly-once rating updates. Blaze billing is required for production Functions. The client does not fake online play when functions are unavailable.
+- Deploy functions/ (Node 22) for challenge creation/acceptance, validated moves and clocks, resignation, timeout and exactly-once rating updates. Blaze billing is required for production Functions. The default build explicitly disables ranked play and explains why. Only rebuild with VITE_RANKED_ENABLED=true after the secure Functions deployment is verified.
 - Deploy dist/ to Firebase Hosting.
 
-Commands: npm ci --prefix functions; firebase login; firebase deploy --only firestore:rules,hosting. After the project owner approves billing and enables Blaze: firebase deploy --only functions.
+Commands: npm ci --prefix functions; firebase login; firebase deploy --only firestore:rules,hosting. After the project owner approves billing and enables Blaze: firebase deploy --only functions; VITE_RANKED_ENABLED=true npm run build; firebase deploy --only hosting.
 
-The official Firebase Emulator Suite can verify multi-user flows without billing. No production match should be described as verified until two accounts complete a real game.
+The official Firebase Emulator Suite can verify multi-user flows without billing. From the repository root, run VITE_USE_EMULATORS=true npm run build, then E2E_EMULATORS=true firebase emulators:exec --project demo-gozie-chess --only auth,firestore,functions "npx playwright test e2e/online.spec.js". Install Chromium first via npx playwright install --with-deps chromium. For the normal production preview offline and hosting-only tests, run npm run build && npx playwright test e2e/practice.spec.js. The emulator switch can only activate on localhost and uses a demo project, not the live account. No production match should be described as verified until two accounts complete a real game.
 
 ## Engine attribution
 [chess.js](https://github.com/jhlywa/chess.js) BSD-2-Clause and [Stockfish.js](https://github.com/nmrugg/stockfish.js) GPLv3. The package is pinned and the build copies GPL notice and source links beside the engine assets. Original artwork and UI. GOZIE CHESS is not affiliated with Chess.com.

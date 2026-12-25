@@ -17,5 +17,8 @@
     "stockfish": "19.0.2",
     "vite": "7.2.2"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
 }

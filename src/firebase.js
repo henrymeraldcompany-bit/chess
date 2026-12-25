@@ -1,9 +1,13 @@
 import {initializeApp} from 'firebase/app';
-import {getAuth,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,onAuthStateChanged} from 'firebase/auth';
-import {getFirestore,doc,getDoc,query,collection,where,orderBy,limit,getDocs,onSnapshot,runTransaction,serverTimestamp} from 'firebase/firestore';
-import {getFunctions,httpsCallable} from 'firebase/functions';
-const app=initializeApp({apiKey:'AIzaSyAaWfHCE7QRRKxEtkEMFExqa5grDa2urfE',authDomain:location.hostname==='gozie-chess.web.app'?'gozie-chess.web.app':'gozie-chess.firebaseapp.com',projectId:'gozie-chess',storageBucket:'gozie-chess.firebasestorage.app',messagingSenderId:'125086254573',appId:'1:125086254573:web:c7c61d16b39baea8e9d3e4'});
+import {getAuth,connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,onAuthStateChanged} from 'firebase/auth';
+import {getFirestore,connectFirestoreEmulator,doc,getDoc,query,collection,where,orderBy,limit,getDocs,onSnapshot,runTransaction,serverTimestamp} from 'firebase/firestore';
+import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/functions';
+const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+const emulated=local&&import.meta.env.VITE_USE_EMULATORS==='true';
+export const rankedEnabled=emulated||import.meta.env.VITE_RANKED_ENABLED==='true';
+const app=initializeApp(emulated?{apiKey:'demo-gozie-chess-key',authDomain:'demo-gozie-chess.firebaseapp.com',projectId:'demo-gozie-chess',appId:'1:000000000000:web:gozie'}:{apiKey:'AIzaSyAaWfHCE7QRRKxEtkEMFExqa5grDa2urfE',authDomain:location.hostname==='gozie-chess.web.app'?'gozie-chess.web.app':'gozie-chess.firebaseapp.com',projectId:'gozie-chess',storageBucket:'gozie-chess.firebasestorage.app',messagingSenderId:'125086254573',appId:'1:125086254573:web:c7c61d16b39baea8e9d3e4'});
 export const auth=getAuth(app),db=getFirestore(app),functions=getFunctions(app,'us-central1');
+if(emulated){connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});connectFirestoreEmulator(db,'127.0.0.1',8080);connectFunctionsEmulator(functions,'127.0.0.1',5001)}
 export async function google(){const provider=new GoogleAuthProvider();try{return await signInWithPopup(auth,provider)}catch(e){if(e.code==='auth/popup-blocked'&&['gozie-chess.firebaseapp.com','gozie-chess.web.app'].includes(location.hostname))return signInWithRedirect(auth,provider);throw e}}
 export async function emailLogin(email,password,signup){if(signup){const result=await createUserWithEmailAndPassword(auth,email,password);await sendEmailVerification(result.user);return result}return signInWithEmailAndPassword(auth,email,password)}
 export const resetPassword=email=>sendPasswordResetEmail(auth,email);
