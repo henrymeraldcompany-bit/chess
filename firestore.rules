@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed(){return request.auth != null;}
+  function own(uid){return signed() && request.auth.uid == uid;}
+  function profileValid(uid,p){
+   return p.keys().hasOnly(['uid','handle','displayName','country','rating','games','wins','draws','losses','createdAt']) &&
+    p.uid==uid && p.handle is string && p.handle.matches('^[a-z0-9_]{3,20}$') &&
+    p.displayName is string && p.displayName.size()>0 && p.displayName.size()<=40 &&
+    p.country is string && p.country.matches('^[A-Z]{2}$') &&
+    p.rating==800 && p.games==0 && p.wins==0 && p.draws==0 && p.losses==0 && p.createdAt==request.time;
+  }
+  match /profiles/{uid} {
+   allow read: if signed();
+   allow create: if own(uid) && profileValid(uid,request.resource.data) &&
+    getAfter(/databases/$(database)/documents/handles/$(request.resource.data.handle)).data.uid==uid;
+   allow update,delete: if false;
+  }
+  match /handles/{handle} {
+   allow get: if signed();
+   allow create: if signed() && handle.matches('^[a-z0-9_]{3,20}$') && request.resource.data.keys().hasOnly(['uid']) &&
+     request.resource.data.uid==request.auth.uid &&
+     !exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
+     getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.handle==handle;
+   allow list,update,delete: if false;
+  }
+  match /challenges/{id} {
+   allow read: if signed() && (resource.data.from==request.auth.uid || resource.data.to==request.auth.uid);
+   allow write: if false;
+  }
+  match /games/{id} {
+   allow read: if signed() && request.auth.uid in resource.data.players;
+   allow write: if false;
+  }
+  match /{document=**} {allow read,write:if false;}
+ }
+}

@@ -1,0 +1,5 @@
+import {beginnerMove,enginePreset} from './engine.js';
+let sf=null,active=null;
+function launch(){if(sf)return;sf=new Worker(new URL('../engine/stockfish.js',self.location.href));sf.onmessage=({data})=>{if(typeof data!=='string'||!active)return; if(data==='uciok'){const p=active.preset;sf.postMessage('setoption name UCI_LimitStrength value '+p.limited);if(p.limited)sf.postMessage('setoption name UCI_Elo value '+p.elo);sf.postMessage('isready')}else if(data==='readyok'){sf.postMessage('position fen '+active.fen);sf.postMessage('go nodes '+active.preset.nodes)}else if(data.startsWith('bestmove ')){const move=data.split(' ')[1];const id=active.id;active=null;self.postMessage({id,move})}};sf.onerror=()=>fallback()}
+function fallback(){if(!active)return;const {fen,level,id}=active;active=null;self.postMessage({id,move:beginnerMove(fen,Math.min(13,level)),fallback:true})}
+self.onmessage=({data})=>{const {fen,level,id}=data;const preset=enginePreset(level);if(preset.beginner){self.postMessage({id,move:beginnerMove(fen,level)});return}active={fen,level,id,preset};try{launch();sf.postMessage('uci')}catch{fallback()}};

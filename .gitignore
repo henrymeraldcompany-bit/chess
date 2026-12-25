@@ -1,0 +1,6 @@
+node_modules/
+dist/
+public/engine/
+.firebase/
+.env*
+*.log
