@@ -1,5 +1,8 @@
 // Same-origin Firebase Hosting supports a full-page OAuth round trip, avoiding
 // Android popup cancellation, blocked popups, and mobile PWA popup quirks.
+export function needsGoogleAlias(hostname,primaryCallbackReady=false){
+ return hostname==='gozie-chess.web.app'&&!primaryCallbackReady;
+}
 export function useGoogleRedirect(hostname){
  return hostname==='gozie-chess.web.app'||hostname==='gozie-chess.firebaseapp.com';
 }
