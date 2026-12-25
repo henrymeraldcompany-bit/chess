@@ -1,0 +1,95 @@
+import {Chess} from 'chess.js';
+export const assert=(yes,message,status=400)=>{if(!yes)throw Object.assign(new Error(message),{status})};
+const identifier=x=>{assert(typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x),'Invalid ID');return x};
+const handle=x=>{assert(typeof x==='string'&&/^[a-z0-9_]{3,20}$/.test(x),'Invalid username');return x};
+const json=x=>JSON.stringify(x);
+const parse=x=>x?JSON.parse(x):null;
+const profileView=p=>p&&({uid:p.uid,handle:p.handle,displayName:p.displayName,country:p.country,rating:p.rating,games:p.games,wins:p.wins,draws:p.draws,losses:p.losses});
+const gview=g=>g&&({...g});
+const gameOutcome=g=>g.isCheckmate()?{result:g.turn()==='w'?'0-1':'1-0',reason:'Checkmate'}:g.isStalemate()?{result:'½-½',reason:'Stalemate'}:g.isThreefoldRepetition()?{result:'½-½',reason:'Threefold repetition'}:g.isInsufficientMaterial()?{result:'½-½',reason:'Insufficient material'}:g.isDraw()?{result:'½-½',reason:'Draw'}:null;
+const elo=(a,b,s)=>Math.round(32*(s-1/(1+10**((b-a)/400))));
+export class RankedStore{
+ constructor(sql,transaction,now=()=>Date.now(),uuid=()=>crypto.randomUUID()){
+  this.sql=sql;this.transaction=transaction;this.now=now;this.uuid=uuid;
+  for(const statement of [
+   'CREATE TABLE IF NOT EXISTS profiles(uid TEXT PRIMARY KEY, handle TEXT UNIQUE NOT NULL, rating INTEGER NOT NULL, data TEXT NOT NULL)',
+   'CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, data TEXT NOT NULL)',
+   'CREATE INDEX IF NOT EXISTS challenges_sender ON challenges(sender, status, created)',
+   'CREATE INDEX IF NOT EXISTS challenges_recipient ON challenges(recipient, status, created)',
+   'CREATE TABLE IF NOT EXISTS games(id TEXT PRIMARY KEY, white TEXT NOT NULL, black TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, data TEXT NOT NULL)',
+   'CREATE INDEX IF NOT EXISTS games_white ON games(white, status, created)',
+   'CREATE INDEX IF NOT EXISTS games_black ON games(black, status, created)',
+   'CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY, uid TEXT NOT NULL, expires INTEGER NOT NULL)',
+   'CREATE INDEX IF NOT EXISTS tickets_expires ON tickets(expires)'
+  ])sql.exec(statement)
+ }
+ rows(q,...a){return [...this.sql.exec(q,...a)]}
+ one(q,...a){return this.rows(q,...a)[0]||null}
+ profile(uid){return parse(this.one('SELECT data FROM profiles WHERE uid=?',identifier(uid))?.data)}
+ saveProfile(p){this.sql.exec('UPDATE profiles SET rating=?,data=? WHERE uid=?',p.rating,json(p),p.uid)}
+ getGame(id){return parse(this.one('SELECT data FROM games WHERE id=?',identifier(id))?.data)}
+ getChallenge(id){return parse(this.one('SELECT data FROM challenges WHERE id=?',identifier(id))?.data)}
+ saveGame(g){this.sql.exec('UPDATE games SET status=?,data=? WHERE id=?',g.status,json(g),g.id)}
+ saveChallenge(c){this.sql.exec('UPDATE challenges SET status=?,data=? WHERE id=?',c.status,json(c),c.id)}
+ active(uid){return !!this.one("SELECT id FROM games WHERE status='active' AND (white=? OR black=?) LIMIT 1",uid,uid)}
+ state(uid){const t=this.now()-600000;return{incoming:this.rows("SELECT data FROM challenges WHERE recipient=? AND status='pending' AND created>? ORDER BY created DESC LIMIT 50",uid,t).map(x=>parse(x.data)),outgoing:this.rows("SELECT data FROM challenges WHERE sender=? AND status='pending' AND created>? ORDER BY created DESC LIMIT 50",uid,t).map(x=>parse(x.data)),games:this.rows('SELECT data FROM games WHERE white=? OR black=? ORDER BY created DESC LIMIT 30',uid,uid).map(x=>parse(x.data)),profile:profileView(this.profile(uid))}}
+ verifyGame(uid,id){const g=this.getGame(id);assert(g&&g.players.includes(uid),'Game not found',404);return g}
+ ensureRanked(uid,verified){assert(verified,'Verify your email before playing ranked games.',403);assert(this.profile(uid),'Complete your profile first.',403)}
+ finish(g,result,patch={}){
+  const w=this.profile(g.white.uid),b=this.profile(g.black.uid);const score=result.result==='1-0'?1:result.result==='0-1'?0:.5;const delta=elo(w.rating,b.rating,score);
+  const oldW=w.rating,oldB=b.rating;
+  function apply(p,s,r){p.rating=Math.max(100,p.rating+r);p.games++;if(s===1)p.wins++;else if(s===0)p.losses++;else p.draws++}
+  apply(w,score,delta);apply(b,1-score,-delta);this.saveProfile(w);this.saveProfile(b);
+  Object.assign(g,patch,result,{status:'finished',finishedAt:this.now(),ratingDelta:{w:w.rating-oldW,b:b.rating-oldB}});this.saveGame(g);
+ }
+ dispatch(uid,verified,method,data={}){
+  uid=identifier(uid);const t=this.now();
+  return this.transaction(()=>{
+   let changes=[];
+   if(method==='syncProfile'){
+    const h=handle(data.handle),name=data.displayName,country=data.country;
+    assert(typeof name==='string'&&name.trim().length>0&&name.length<=40&&typeof country==='string'&&/^[A-Z]{2}$/.test(country),'Invalid profile');
+    const current=this.profile(uid);if(current)return{data:profileView(current),changes};
+    assert(!this.one('SELECT uid FROM profiles WHERE handle=?',h),'Username already taken',409);
+    const p={uid,handle:h,displayName:name,country,rating:800,games:0,wins:0,draws:0,losses:0};
+    this.sql.exec('INSERT INTO profiles(uid,handle,rating,data) VALUES(?,?,?,?)',uid,h,800,json(p));return{data:p,changes:[uid]};
+   }
+   if(method==='profile')return{data:profileView(this.profile(uid)),changes};
+   if(method==='state')return{data:this.state(uid),changes};
+   if(method==='ticket'){this.sql.exec('DELETE FROM tickets WHERE expires<?',t);const outstanding=this.one('SELECT COUNT(*) AS count FROM tickets WHERE uid=?',uid).count;assert(outstanding<5,'Too many connection attempts',429);const ticket=this.uuid();this.sql.exec('INSERT INTO tickets(ticket,uid,expires) VALUES(?,?,?)',ticket,uid,t+30000);return{data:{ticket},changes}}
+   if(method==='findPlayers'){const prefix=String(data.prefix||'');assert(/^[a-z0-9_]{1,20}$/.test(prefix),'Invalid username search');return{data:this.rows('SELECT data FROM profiles WHERE handle>=? AND handle<? ORDER BY handle LIMIT 20',prefix,prefix+'\uffff').map(x=>profileView(parse(x.data))),changes}}
+   if(method==='topPlayers')return{data:this.rows('SELECT data FROM profiles ORDER BY rating DESC,handle LIMIT 30').map(x=>profileView(parse(x.data))),changes};
+   if(method==='game')return{data:gview(this.verifyGame(uid,data.gameId)),changes};
+   this.ensureRanked(uid,verified);
+   if(method==='createChallenge'){
+    const to=identifier(data.to),minutes=Number(data.minutes);assert(uid!==to,'You cannot challenge yourself');assert([3,5,10,15,30].includes(minutes),'Invalid time control');
+    const p=this.profile(uid),q=this.profile(to);assert(q,'Player not found',404);assert(!this.active(uid)&&!this.active(to),'One of the players is already in a match.');
+    const pending=this.one("SELECT id FROM challenges WHERE sender=? AND recipient=? AND status='pending' AND created>? LIMIT 1",uid,to,t-600000);assert(!pending,'Challenge already pending',409);
+    const count=this.one("SELECT COUNT(*) AS count FROM challenges WHERE sender=? AND created>?",uid,t-600000).count;assert(count<10,'Too many recent challenges',429);
+    const c={id:this.uuid(),from:uid,to,fromProfile:profileView(p),toProfile:profileView(q),minutes,status:'pending',createdAt:t};
+    this.sql.exec('INSERT INTO challenges(id,sender,recipient,status,created,data) VALUES(?,?,?,?,?,?)',c.id,uid,to,c.status,t,json(c));return{data:{id:c.id},changes:[uid,to]};
+   }
+   if(method==='respondChallenge'){
+    const c=this.getChallenge(data.id);assert(c&&c.to===uid,'Challenge not found',404);assert(typeof data.accept==='boolean','Invalid response');assert(c.status==='pending'&&t-c.createdAt<600000,'Challenge expired or already answered',409);
+    if(!data.accept){c.status='declined';this.saveChallenge(c);return{data:{accepted:false},changes:[uid,c.from]}}
+    assert(!this.active(uid)&&!this.active(c.from),'One player is already in a match.');
+    const white=profileView(this.profile(c.from)),black=profileView(this.profile(c.to)),ms=c.minutes*60000;
+    const g={id:this.uuid(),white,black,players:[white.uid,black.uid],clocks:{w:ms,b:ms},turn:'w',turnAt:t,moves:[],status:'active',createdAt:t,minutes:c.minutes};
+    this.sql.exec('INSERT INTO games(id,white,black,status,created,data) VALUES(?,?,?,?,?,?)',g.id,white.uid,black.uid,g.status,t,json(g));c.status='accepted';c.gameId=g.id;this.saveChallenge(c);return{data:{accepted:true,gameId:g.id},changes:g.players};
+   }
+   if(!['submitMove','resign','claimTimeout'].includes(method))throw Object.assign(new Error('Unknown operation'),{status:404});
+   const g=this.verifyGame(uid,data.gameId);assert(g.status==='active','This game is finished',409);
+   const remaining=Math.max(0,g.clocks[g.turn]-(t-g.turnAt));
+   if(method==='claimTimeout'||method==='submitMove'&&!remaining){assert(!remaining,'Clock has not expired');this.finish(g,{result:g.turn==='w'?'0-1':'1-0',reason:'Time expired'},{clocks:{...g.clocks,[g.turn]:0}});return{data:{finished:true},changes:g.players}}
+   if(method==='resign'){this.finish(g,{result:g.white.uid===uid?'0-1':'1-0',reason:'Resignation'});return{data:{finished:true},changes:g.players}}
+   assert(Number.isInteger(data.ply)&&g.moves.length===data.ply,'Board changed. Try again.',409);
+   const color=g.white.uid===uid?'w':'b';assert(g.turn===color,'It is not your turn',403);
+   assert(typeof data.from==='string'&&/^[a-h][1-8]$/.test(data.from)&&typeof data.to==='string'&&/^[a-h][1-8]$/.test(data.to)&&(!data.promotion||/^[qrbn]$/.test(data.promotion)),'Invalid move');
+   const chess=new Chess();for(const m of g.moves)chess.move(m);let move;try{move=chess.move({from:data.from,to:data.to,promotion:data.promotion||undefined})}catch{assert(false,'Illegal move')};assert(move,'Illegal move');
+   const patch={moves:[...g.moves,move.san],turn:chess.turn(),turnAt:t,clocks:{...g.clocks,[color]:remaining}};const result=gameOutcome(chess);
+   if(result)this.finish(g,result,patch);else{Object.assign(g,patch);this.saveGame(g)}
+   return{data:{finished:!!result},changes:g.players};
+  })
+ }
+ consumeTicket(ticket){return this.transaction(()=>{const r=this.one('SELECT uid,expires FROM tickets WHERE ticket=?',identifier(ticket));assert(r&&r.expires>=this.now(),'Expired connection ticket',401);this.sql.exec('DELETE FROM tickets WHERE ticket=?',ticket);return r.uid})}
+}

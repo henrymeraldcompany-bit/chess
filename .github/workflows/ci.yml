@@ -42,3 +42,21 @@ jobs:
       - run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-gozie-chess --only auth,firestore,functions "npx playwright test e2e/online.spec.js"
         env:
           E2E_EMULATORS: 'true'
+  cloudflare-ranked-emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: VITE_USE_EMULATORS=true VITE_RANKED_WORKER_URL=http://127.0.0.1:8787 npm run build
+      - run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-gozie-chess --only auth,firestore "bash scripts/test-worker-e2e.sh"
+        env:
+          E2E_EMULATORS: 'true'

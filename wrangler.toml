@@ -1,0 +1,15 @@
+name = "gozie-chess-ranked"
+main = "worker/index.js"
+compatibility_date = "2026-12-17"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT = "gozie-chess"
+
+[[durable_objects.bindings]]
+name = "RANKED"
+class_name = "RankedChess"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RankedChess"]

@@ -4,3 +4,19 @@ test('legal computer move at every beginner level',()=>{const g=new Chess();for(
 test('fools mate and replay',()=>{const g=gameFrom(['f3','e5','g4','Qh4#']);assert.deepEqual(outcome(g),{result:'0-1',reason:'Checkmate'})});
 test('special moves and draw',()=>{const g=gameFrom(['Nf3','Nf6','Ng1','Ng8','Nf3','Nf6','Ng1','Ng8']);assert.equal(outcome(g).reason,'Threefold repetition');const p=new Chess('7k/P7/8/8/8/8/8/7K w - - 0 1');p.move({from:'a7',to:'a8',promotion:'n'});assert.equal(p.get('a8').type,'n')});
 test('rating and countries',()=>{assert.equal(elo(800,800,1),16);assert.equal(elo(800,800,0),-16);assert.ok(countryList().length>=249);assert.equal(flag('NG'),'🇳🇬')});
+
+test('tournament progression is contiguous, only wins unlock and replays cannot skip',async()=>{
+ const {normaliseTournamentProgress,tournamentStage,advanceTournament}=await import('../src/core.js');
+ let p=normaliseTournamentProgress({completed:0});
+ assert.equal(tournamentStage(p,1),'available');assert.equal(tournamentStage(p,2),'locked');
+ assert.deepEqual(advanceTournament(p,1,'0-1','w'),p);
+ assert.deepEqual(advanceTournament(p,1,'½-½','w'),p);
+ assert.deepEqual(advanceTournament(p,10,'1-0','w'),p);
+ p=advanceTournament(p,1,'1-0','w');assert.deepEqual(p,{completed:1});
+ assert.equal(tournamentStage(p,1),'won');assert.equal(tournamentStage(p,2),'available');assert.equal(tournamentStage(p,3),'locked');
+ assert.deepEqual(advanceTournament(p,1,'1-0','w'),p);
+ p=advanceTournament(p,2,'0-1','b');assert.equal(p.completed,2);
+ assert.deepEqual(normaliseTournamentProgress({completed:99}),{completed:40});
+ assert.deepEqual(normaliseTournamentProgress({completed:'bad'}),{completed:0});
+ assert.deepEqual(advanceTournament({completed:39},40,'1-0','w'),{completed:40});
+});

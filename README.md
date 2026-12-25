@@ -19,3 +19,9 @@ The official Firebase Emulator Suite can verify multi-user flows without billing
 
 ## Engine attribution
 [chess.js](https://github.com/jhlywa/chess.js) BSD-2-Clause and [Stockfish.js](https://github.com/nmrugg/stockfish.js) GPLv3. The package is pinned and the build copies GPL notice and source links beside the engine assets. Original artwork and UI. GOZIE CHESS is not affiliated with Chess.com.
+
+## Computer arena and tournament
+Choose any one of 40 individually selectable opponents in the computer lobby; tournament mode unlocks opponents sequentially after wins. Tournament progress is saved on this browser/device and is separate from ranked human Elo. The tournament uses ten-minute games as White, with no undo.
+
+## Free-tier ranked backend
+The Cloudflare Worker configuration in `wrangler.toml` uses a SQLite-backed Durable Object for server-authoritative matches, transactional Elo, and hibernating WebSockets. Firebase Auth and Firestore profiles remain in place. No service-account key is needed. The worker verifies signed Firebase ID tokens and reads users' own Firebase profile through Firestore rules. Ranked data lives in the Durable Object, and remains separate from practice. Both services must stay on their free plans; usage limits may temporarily interrupt play. Deploy the worker first, verify it, then build with `VITE_RANKED_WORKER_URL=https://gozie-chess-ranked.gozielive.workers.dev npm run build` and deploy Firebase Hosting. Do not set TEST_MODE in production. The emulator job tests two players through the same Worker routes and production game logic.
