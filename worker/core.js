@@ -4,8 +4,12 @@ const identifier=x=>{assert(typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x
 const handle=x=>{assert(typeof x==='string'&&/^[a-z0-9_]{3,20}$/.test(x),'Invalid username');return x};
 const json=x=>JSON.stringify(x);
 const parse=x=>x?JSON.parse(x):null;
-const profileView=p=>p&&({uid:p.uid,handle:p.handle,displayName:p.displayName,country:p.country,rating:p.rating,games:p.games,wins:p.wins,draws:p.draws,losses:p.losses});
-const gview=g=>g&&({...g});
+const displayedRating=p=>p.games===0?0:p.rating;
+// Zero means no rated results, not an estimated playing strength. The first
+// completed match places a player using the usual provisional Elo baseline.
+const calculationRating=p=>p.games===0?800:p.rating;
+const profileView=p=>p&&({uid:p.uid,handle:p.handle,displayName:p.displayName,country:p.country,rating:displayedRating(p),games:p.games,wins:p.wins,draws:p.draws,losses:p.losses});
+const gview=g=>g&&g.status==='active'?{...g,white:profileView(g.white),black:profileView(g.black)}:g;
 const gameOutcome=g=>g.isCheckmate()?{result:g.turn()==='w'?'0-1':'1-0',reason:'Checkmate'}:g.isStalemate()?{result:'½-½',reason:'Stalemate'}:g.isThreefoldRepetition()?{result:'½-½',reason:'Threefold repetition'}:g.isInsufficientMaterial()?{result:'½-½',reason:'Insufficient material'}:g.isDraw()?{result:'½-½',reason:'Draw'}:null;
 const elo=(a,b,s)=>Math.round(32*(s-1/(1+10**((b-a)/400))));
 export class RankedStore{
@@ -13,6 +17,8 @@ export class RankedStore{
   this.sql=sql;this.transaction=transaction;this.now=now;this.uuid=uuid;
   for(const statement of [
    'CREATE TABLE IF NOT EXISTS profiles(uid TEXT PRIMARY KEY, handle TEXT UNIQUE NOT NULL, rating INTEGER NOT NULL, data TEXT NOT NULL)',
+   'CREATE INDEX IF NOT EXISTS profiles_rating ON profiles(rating, handle)',
+   'CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL)',
    'CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, data TEXT NOT NULL)',
    'CREATE INDEX IF NOT EXISTS challenges_sender ON challenges(sender, status, created)',
    'CREATE INDEX IF NOT EXISTS challenges_recipient ON challenges(recipient, status, created)',
@@ -21,7 +27,13 @@ export class RankedStore{
    'CREATE INDEX IF NOT EXISTS games_black ON games(black, status, created)',
    'CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY, uid TEXT NOT NULL, expires INTEGER NOT NULL)',
    'CREATE INDEX IF NOT EXISTS tickets_expires ON tickets(expires)'
-  ])sql.exec(statement)
+  ])sql.exec(statement);
+  // One-time migration resets only players who have never completed a ranked
+  // match. Rated players, match history and wins/losses are not rewritten.
+  this.transaction(()=>{if(!this.one('SELECT value FROM settings WHERE name=?','zero-unrated-v1')){
+   this.sql.exec("UPDATE profiles SET rating=0, data=json_set(data, '$.rating', 0) WHERE rating<>0 AND json_extract(data, '$.games')=0");
+   this.sql.exec('INSERT INTO settings(name,value) VALUES(?,?)','zero-unrated-v1','done');
+  }})
  }
  rows(q,...a){return [...this.sql.exec(q,...a)]}
  one(q,...a){return this.rows(q,...a)[0]||null}
@@ -32,13 +44,13 @@ export class RankedStore{
  saveGame(g){this.sql.exec('UPDATE games SET status=?,data=? WHERE id=?',g.status,json(g),g.id)}
  saveChallenge(c){this.sql.exec('UPDATE challenges SET status=?,data=? WHERE id=?',c.status,json(c),c.id)}
  active(uid){return !!this.one("SELECT id FROM games WHERE status='active' AND (white=? OR black=?) LIMIT 1",uid,uid)}
- state(uid){const t=this.now()-600000;return{incoming:this.rows("SELECT data FROM challenges WHERE recipient=? AND status='pending' AND created>? ORDER BY created DESC LIMIT 50",uid,t).map(x=>parse(x.data)),outgoing:this.rows("SELECT data FROM challenges WHERE sender=? AND status='pending' AND created>? ORDER BY created DESC LIMIT 50",uid,t).map(x=>parse(x.data)),games:this.rows('SELECT data FROM games WHERE white=? OR black=? ORDER BY created DESC LIMIT 30',uid,uid).map(x=>parse(x.data)),profile:profileView(this.profile(uid))}}
+ state(uid){const t=this.now()-600000;return{incoming:this.rows("SELECT data FROM challenges WHERE recipient=? AND status='pending' AND created>? ORDER BY created DESC LIMIT 50",uid,t).map(x=>parse(x.data)),outgoing:this.rows("SELECT data FROM challenges WHERE sender=? AND status='pending' AND created>? ORDER BY created DESC LIMIT 50",uid,t).map(x=>parse(x.data)),games:this.rows('SELECT data FROM games WHERE white=? OR black=? ORDER BY created DESC LIMIT 30',uid,uid).map(x=>gview(parse(x.data))),profile:profileView(this.profile(uid))}}
  verifyGame(uid,id){const g=this.getGame(id);assert(g&&g.players.includes(uid),'Game not found',404);return g}
  ensureRanked(uid,verified){assert(verified,'Verify your email before playing ranked games.',403);assert(this.profile(uid),'Complete your profile first.',403)}
  finish(g,result,patch={}){
-  const w=this.profile(g.white.uid),b=this.profile(g.black.uid);const score=result.result==='1-0'?1:result.result==='0-1'?0:.5;const delta=elo(w.rating,b.rating,score);
-  const oldW=w.rating,oldB=b.rating;
-  function apply(p,s,r){p.rating=Math.max(100,p.rating+r);p.games++;if(s===1)p.wins++;else if(s===0)p.losses++;else p.draws++}
+  const w=this.profile(g.white.uid),b=this.profile(g.black.uid);const score=result.result==='1-0'?1:result.result==='0-1'?0:.5;const delta=elo(calculationRating(w),calculationRating(b),score);
+  const oldW=displayedRating(w),oldB=displayedRating(b);
+  function apply(p,s,r){p.rating=Math.max(100,calculationRating(p)+r);p.games++;if(s===1)p.wins++;else if(s===0)p.losses++;else p.draws++}
   apply(w,score,delta);apply(b,1-score,-delta);this.saveProfile(w);this.saveProfile(b);
   Object.assign(g,patch,result,{status:'finished',finishedAt:this.now(),ratingDelta:{w:w.rating-oldW,b:b.rating-oldB}});this.saveGame(g);
  }
@@ -51,14 +63,14 @@ export class RankedStore{
     assert(typeof name==='string'&&name.trim().length>0&&name.length<=40&&typeof country==='string'&&/^[A-Z]{2}$/.test(country),'Invalid profile');
     const current=this.profile(uid);if(current)return{data:profileView(current),changes};
     assert(!this.one('SELECT uid FROM profiles WHERE handle=?',h),'Username already taken',409);
-    const p={uid,handle:h,displayName:name,country,rating:800,games:0,wins:0,draws:0,losses:0};
-    this.sql.exec('INSERT INTO profiles(uid,handle,rating,data) VALUES(?,?,?,?)',uid,h,800,json(p));return{data:p,changes:[uid]};
+    const p={uid,handle:h,displayName:name,country,rating:0,games:0,wins:0,draws:0,losses:0};
+    this.sql.exec('INSERT INTO profiles(uid,handle,rating,data) VALUES(?,?,?,?)',uid,h,0,json(p));return{data:p,changes:[uid]};
    }
    if(method==='profile')return{data:profileView(this.profile(uid)),changes};
    if(method==='state')return{data:this.state(uid),changes};
    if(method==='ticket'){this.sql.exec('DELETE FROM tickets WHERE expires<?',t);const outstanding=this.one('SELECT COUNT(*) AS count FROM tickets WHERE uid=?',uid).count;assert(outstanding<5,'Too many connection attempts',429);const ticket=this.uuid();this.sql.exec('INSERT INTO tickets(ticket,uid,expires) VALUES(?,?,?)',ticket,uid,t+30000);return{data:{ticket},changes}}
    if(method==='findPlayers'){const prefix=String(data.prefix||'');assert(/^[a-z0-9_]{1,20}$/.test(prefix),'Invalid username search');return{data:this.rows('SELECT data FROM profiles WHERE handle>=? AND handle<? ORDER BY handle LIMIT 20',prefix,prefix+'\uffff').map(x=>profileView(parse(x.data))),changes}}
-   if(method==='topPlayers')return{data:this.rows('SELECT data FROM profiles ORDER BY rating DESC,handle LIMIT 30').map(x=>profileView(parse(x.data))),changes};
+   if(method==='topPlayers')return{data:this.rows("SELECT data FROM profiles WHERE rating>0 AND json_extract(data, '$.games')>0 ORDER BY rating DESC,handle LIMIT 30").map(x=>profileView(parse(x.data))),changes};
    if(method==='game')return{data:gview(this.verifyGame(uid,data.gameId)),changes};
    this.ensureRanked(uid,verified);
    if(method==='createChallenge'){

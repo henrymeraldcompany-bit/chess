@@ -1,5 +1,5 @@
 # GOZIE CHESS
-An installable mobile-first chess PWA by Gozie. A responsive green/cream board, original branding, legal move validation and 40 increasing computer difficulty levels (100–4,000 GOZIE bot difficulty points). Those points are not independently calibrated human Elo. Online human ratings are separate, start at 800 and use server-authoritative Elo.
+An installable mobile-first chess PWA by Gozie. A responsive green/cream board, original branding, legal move validation and 40 increasing computer difficulty levels (100–4,000 GOZIE bot difficulty points). Those points are not independently calibrated human Elo. Online human ratings are separate: accounts display 0 (unrated) until their first completed ranked match. The server uses an 800 provisional Elo baseline for the first result, then updates the earned rating after each match. Practice and tournament results do not change public Elo.
 
 ## Development
 Run npm ci, npm test, npm run build, and npm run preview.

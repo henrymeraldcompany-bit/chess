@@ -8,7 +8,9 @@ service cloud.firestore {
     p.uid==uid && p.handle is string && p.handle.matches('^[a-z0-9_]{3,20}$') &&
     p.displayName is string && p.displayName.size()>0 && p.displayName.size()<=40 &&
     p.country is string && p.country.matches('^[A-Z]{2}$') &&
-    p.rating==800 && p.games==0 && p.wins==0 && p.draws==0 && p.losses==0 && p.createdAt==request.time;
+    // Legacy installed clients may still submit 800 in an identity record.
+    // The ranked server treats every zero-game player as unrated (0).
+    (p.rating==0 || p.rating==800) && p.games==0 && p.wins==0 && p.draws==0 && p.losses==0 && p.createdAt==request.time;
   }
   match /profiles/{uid} {
    allow read: if signed();

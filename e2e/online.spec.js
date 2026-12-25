@@ -23,7 +23,7 @@ test('verified users reserve unique handles, challenge, play a ranked checkmate 
    await page.getByLabel('Username').fill(handles[1]);
   }
   await page.getByRole('button',{name:'Create profile'}).click();
-  await expect(page.locator('.count')).toHaveText('800');
+  await expect(page.locator('.count')).toHaveText('0');
   await page.locator('.sidebar [data-nav=Online]').click();
   const oob=await request.get('http://127.0.0.1:9099/emulator/v1/projects/demo-gozie-chess/oobCodes');
   expect(oob.ok()).toBeTruthy();
