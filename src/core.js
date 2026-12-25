@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
-export const levels=Array.from({length:40},(_,i)=>({level:i+1,points:(i+1)*100,title:i<5?'Beginner':i<12?'Club learner':i<19?'Challenger':i<26?'Expert':i<32?'Master':i<37?'Grandmaster':'Elite engine'}));
+import {MAX_LEVEL,difficultyPoints} from './difficulty.js';
+export const levels=Array.from({length:MAX_LEVEL},(_,i)=>({level:i+1,points:difficultyPoints(i+1),title:i<5?'Beginner':i<12?'Club learner':i<19?'Challenger':i<26?'Expert':i<31?'Master':i<40?'Elite engine':i<50?'Deep search':'Ultimate engine'}));
 export function gameFrom(moves=[]){const g=new Chess();for(const move of moves)g.move(move);return g}
 export function outcome(g){if(g.isCheckmate())return{result:g.turn()==='w'?'0-1':'1-0',reason:'Checkmate'};if(g.isStalemate())return{result:'½-½',reason:'Stalemate'};if(g.isThreefoldRepetition())return{result:'½-½',reason:'Threefold repetition'};if(g.isInsufficientMaterial())return{result:'½-½',reason:'Insufficient material'};if(g.isDraw())return{result:'½-½',reason:'Draw'};return null}
 export const elo=(a,b,score,k=32)=>Math.round(k*(score-1/(1+10**((b-a)/400))));
@@ -9,7 +10,7 @@ export function countryList(){const dn=new Intl.DisplayNames(['en'],{type:'regio
 export const handlePattern=/^[a-z0-9_]{3,20}$/;
 
 // Tournament progress is contiguous and deliberately separate from free practice.
-export const TOURNAMENT_STAGES=40;
+export const TOURNAMENT_STAGES=MAX_LEVEL;
 export function normaliseTournamentProgress(value){
  const n=Number(value?.completed);
  return {completed:Number.isInteger(n)?Math.min(TOURNAMENT_STAGES,Math.max(0,n)):0};

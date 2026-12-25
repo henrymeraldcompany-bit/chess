@@ -1,12 +1,12 @@
 import {test,expect} from '@playwright/test';
 
-test('GitHub Pages subpath loads 40 levels, installs a scoped PWA and runs Stockfish offline',async({page,context})=>{
+test('GitHub Pages subpath loads 60 levels, installs a scoped PWA and runs Stockfish offline',async({page,context})=>{
  test.skip(process.env.E2E_BASE_PATH!=='/chess/','Requires a Pages /chess/ build and preview');
  const expectPath=url=>expect(new URL(url).pathname).toMatch(/^\/chess\//);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/chess/');
  await expect(page.locator('#splash')).toHaveCount(0);
- await expect(page.locator('.level-card')).toHaveCount(40);
+ await expect(page.locator('.level-card')).toHaveCount(60);
  await expect(page.getByRole('heading',{name:'Play chess'})).toBeVisible();
  const manifest=await page.evaluate(async()=>{
   const url=document.querySelector('link[rel=manifest]').href;
@@ -18,7 +18,7 @@ test('GitHub Pages subpath loads 40 levels, installs a scoped PWA and runs Stock
  await expect(page.getByLabel('Email',{exact:true})).toBeVisible();
  await expect(page.getByLabel('Password',{exact:true})).toBeVisible();
  await page.goto('/chess/#tournament');
- await expect(page.getByText('0 of 40 stages won')).toBeVisible();
+ await expect(page.getByText('0 of 60 stages won')).toBeVisible();
  await expect(page.locator('[data-series=tournament][data-level="2"]')).toBeDisabled();
  const sw=await page.evaluate(async()=>{
   const registration=await navigator.serviceWorker.ready;
@@ -30,13 +30,13 @@ test('GitHub Pages subpath loads 40 levels, installs a scoped PWA and runs Stock
  expect(sw.keys.some(key=>key.startsWith('gozie-/chess/:'))).toBeTruthy();
  await context.setOffline(true);
  await page.goto('/chess/');await page.reload();
- await expect(page.locator('.level-card')).toHaveCount(40);
+ await expect(page.locator('.level-card')).toHaveCount(60);
  await page.evaluate(()=>{window.testToasts=[];new MutationObserver(()=>{const toast=document.querySelector('#toast');if(toast)window.testToasts.push(toast.textContent)}).observe(document.body,{childList:true,subtree:true})});
- await page.locator('[data-level="40"][data-series=practice]').click();
+ await page.locator('[data-level="60"][data-series=practice]').click();
  await expect(page.locator('.board .sq')).toHaveCount(64);
- await expect(page.locator('.count')).toHaveText('4000');
+ await expect(page.locator('.count')).toHaveText('6000');
  await page.locator('[data-square=e2]').click();await page.locator('[data-square=e4]').click();
- await expect(page.locator('.moves span').nth(2)).not.toHaveText('',{timeout:30_000});
+ await expect(page.locator('.moves span').nth(2)).not.toHaveText('',{timeout:40000});
  expect(await page.evaluate(()=>window.testToasts.join(' '))).not.toMatch(/fallback|unavailable|timed out/i);
  await expect(page.locator('.status')).toContainText('Offline');
  expect(errors).toEqual([]);

@@ -97,7 +97,7 @@ test('verified users reserve unique handles, challenge, play a ranked checkmate 
  await a.close();await b.close();
 });
 
-test('verified level 40 rated computer executes a queued premove and updates only computer Elo',async({page,request})=>{
+test('verified level 60 rated computer executes a queued premove and updates only computer Elo',async({page,request})=>{
  test.skip(process.env.E2E_WORKER!=='true','Requires actual Cloudflare Worker and Firebase emulator');
  const handle='botqa'+Date.now().toString().slice(-10),email=handle+'@example.test';
  await page.goto('/');await page.locator('.sidebar [data-nav=Profile]').click();
@@ -114,14 +114,14 @@ test('verified level 40 rated computer executes a queued premove and updates onl
  await page.getByRole('button',{name:'I have verified'}).click();await expect(page.getByRole('button',{name:'I have verified'})).toHaveCount(0);
  await page.reload();await expect(page.getByPlaceholder('@username')).toBeVisible();
  await page.locator('.sidebar [data-nav=Play]').click();await expect(page.getByRole('button',{name:'Rated · On'})).toBeVisible();
- await page.locator('[data-level="40"][data-series=practice]').click();await expect(page.locator('.panel-head .eyebrow')).toHaveText('Rated computer match');
- await expect(page.locator('.board .sq')).toHaveCount(64);await expect(page.locator('.count')).toHaveText('4000');
+ await page.locator('[data-level="60"][data-series=practice]').click();await expect(page.locator('.panel-head .eyebrow')).toHaveText('Rated computer match');
+ await expect(page.locator('.board .sq')).toHaveCount(64);await expect(page.locator('.count')).toHaveText('6000');
  const sq=s=>page.locator('[data-square='+s+']');
  await sq('e2').click();await sq('e4').click();await expect(sq('e4').locator('.piece.white')).toHaveCount(1);
  await sq('g1').click();await sq('f3').click();
  await expect(sq('f3')).toHaveClass(/queued-to/);
- await expect(page.locator('.moves')).toContainText('Nf3',{timeout:30000});
- await expect(page.locator('.moves span').nth(5)).not.toHaveText('',{timeout:30000});
+ await expect(page.locator('.moves')).toContainText('Nf3',{timeout:40000});
+ await expect(page.locator('.moves span').nth(5)).not.toHaveText('',{timeout:40000});
  await expect(page.locator('.queued-to')).toHaveCount(0);await expect(sq('f3').locator('.piece.white')).toHaveCount(1);
  page.on('dialog',d=>d.accept());await page.getByRole('button',{name:'Resign'}).click();
  await expect(page.locator('.panel h2')).toContainText('Resignation',{timeout:15000});

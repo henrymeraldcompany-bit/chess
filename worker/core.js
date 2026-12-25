@@ -1,4 +1,5 @@
 import {Chess} from 'chess.js';
+import {validLevel,opponentRating} from '../src/difficulty.js';
 export const assert=(yes,message,status=400)=>{if(!yes)throw Object.assign(new Error(message),{status})};
 const identifier=x=>{assert(typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x),'Invalid ID');return x};
 const handle=x=>{assert(typeof x==='string'&&/^[a-z0-9_]{3,20}$/.test(x),'Invalid username');return x};
@@ -12,8 +13,8 @@ const profileView=p=>p&&({uid:p.uid,handle:p.handle,displayName:p.displayName,co
 const gview=g=>g&&g.status==='active'?{...g,white:profileView(g.white),black:profileView(g.black)}:g;
 const gameOutcome=g=>g.isCheckmate()?{result:g.turn()==='w'?'0-1':'1-0',reason:'Checkmate'}:g.isStalemate()?{result:'½-½',reason:'Stalemate'}:g.isThreefoldRepetition()?{result:'½-½',reason:'Threefold repetition'}:g.isInsufficientMaterial()?{result:'½-½',reason:'Insufficient material'}:g.isDraw()?{result:'½-½',reason:'Draw'}:null;
 const elo=(a,b,s,k=32)=>Math.round(k*(s-1/(1+10**((b-a)/400))));
-// Level labels are nominal challenge points; the Stockfish lite engine is not a calibrated 4000 Elo human player.
-const botRating=level=>Math.min(3200,level*100);
+// Preserve the expected-score weights of matches started before this release.
+const legacyBotRating=level=>Math.min(3200,level*100);
 const botProfile=level=>({uid:'bot:computer_'+level,handle:'DIFFICULTY',displayName:'GOZIE Bot '+level,country:'',rating:level*100});
 export class RankedStore{
  constructor(sql,transaction,now=()=>Date.now(),uuid=()=>crypto.randomUUID()){
@@ -55,7 +56,7 @@ export class RankedStore{
   if(g.kind==='computer'){
    const color=g.humanColor, p=this.profile(g.players[0]),score=result.result==='½-½'?.5:result.result===(color==='w'?'1-0':'0-1')?1:0;
    const n=p.computerGames??0,old=p.computerRating??0,base=n?old:800;
-   const delta=elo(base,botRating(g.level),score,n<30?40:20);
+   const delta=elo(base,g.opponentRating??legacyBotRating(g.level),score,n<30?40:20);
    p.computerRating=Math.max(100,base+delta);p.computerGames=n+1;
    for(const key of ['computerWins','computerDraws','computerLosses'])p[key]??=0;
    p[score===1?'computerWins':score===0?'computerLosses':'computerDraws']++;
@@ -90,11 +91,11 @@ export class RankedStore{
    this.ensureRanked(uid,verified);
    if(method==='startComputer'){
     const level=data.level,minutes=data.minutes,color=data.color,series=data.series==='tournament'?'tournament':'practice';
-    assert(Number.isInteger(level)&&level>=1&&level<=40,'Invalid computer level');assert([3,5,10,15,30].includes(minutes),'Invalid time control');assert(['w','b'].includes(color),'Invalid color');
+    assert(validLevel(level),'Invalid computer level');assert([3,5,10,15,30].includes(minutes),'Invalid time control');assert(['w','b'].includes(color),'Invalid color');
     assert(!this.active(uid),'Finish or resign your active match first.');
     const recent=this.one("SELECT COUNT(*) AS count FROM games WHERE (white=? OR black=?) AND created>? AND json_extract(data,'$.kind')='computer'",uid,uid,t-600000).count;assert(recent<15,'Too many recent computer games. Wait a moment.',429);
     const human=profileView(this.profile(uid)),bot=botProfile(level),ms=minutes*60000,white=color==='w'?human:bot,black=color==='b'?human:bot;
-    const g={id:this.uuid(),kind:'computer',level,series,humanColor:color,white,black,players:[uid],clocks:{w:ms,b:ms},turn:'w',turnAt:t,moves:[],status:'active',createdAt:t,minutes};
+    const g={id:this.uuid(),kind:'computer',level,opponentRating:opponentRating(level),series,humanColor:color,white,black,players:[uid],clocks:{w:ms,b:ms},turn:'w',turnAt:t,moves:[],status:'active',createdAt:t,minutes};
     this.sql.exec('INSERT INTO games(id,white,black,status,created,data) VALUES(?,?,?,?,?,?)',g.id,white.uid,black.uid,g.status,t,json(g));return{data:{gameId:g.id},changes:[uid]};
    }
    if(method==='createChallenge'){

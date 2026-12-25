@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 test('installable chess, legal moves, and strongest bot offline after reload',async({page,context})=>{
  page.on('pageerror',e=>console.log('PAGE ERROR',e.message)); page.on('requestfailed',r=>console.log('REQUEST FAILED',r.url(),r.failure()?.errorText));
  await page.goto('/');
- await expect(page.locator('.level-card')).toHaveCount(40);
+ await expect(page.locator('.level-card')).toHaveCount(60);
  await expect(page.locator('#splash')).toHaveCount(0);
  const manifest=await page.evaluate(async()=>await (await fetch(document.querySelector('link[rel=manifest]').href)).json());
  expect(manifest.display).toBe('standalone');
@@ -21,14 +21,14 @@ test('installable chess, legal moves, and strongest bot offline after reload',as
  });
  await context.setOffline(true);
  await page.reload();
- await expect(page.locator('.level-card')).toHaveCount(40);
+ await expect(page.locator('.level-card')).toHaveCount(60);
  await page.evaluate(()=>{window.testToasts=[];new MutationObserver(()=>{const t=document.querySelector('#toast');if(t)window.testToasts.push(t.textContent)}).observe(document.body,{childList:true,subtree:true})});
- await page.locator('[data-level="40"][data-series=practice]').click();
+ await page.locator('[data-level="60"][data-series=practice]').click();
  await expect(page.locator('.board .sq')).toHaveCount(64);
- await expect(page.locator('.count')).toHaveText('4000');
+ await expect(page.locator('.count')).toHaveText('6000');
  await page.locator('[data-square=e2]').click();
  await page.locator('[data-square=e4]').click();
- await expect(page.locator('.moves span').nth(2)).not.toHaveText('',{timeout:30_000});
+ await expect(page.locator('.moves span').nth(2)).not.toHaveText('',{timeout:40000});
  expect(await page.evaluate(()=>window.testToasts.join(' '))).not.toMatch(/fallback|unavailable|timed out/i);
  await expect(page.locator('.panel h2')).not.toContainText('Bot thinking');
  await expect(page.locator('.status')).toContainText('Offline');
@@ -46,7 +46,7 @@ test('mobile layout fits small phone and shows branded splash',async({page})=>{
  await page.goto('/');
  await expect(page.locator('#splash small')).toHaveText('made by Gozie');
  await expect(page.locator('#splash')).toHaveCount(0);
- await expect(page.locator('.level-card')).toHaveCount(40);
+ await expect(page.locator('.level-card')).toHaveCount(60);
  await page.locator('[data-level="1"]').click();
  await expect(page.locator('.board')).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
@@ -65,11 +65,11 @@ test('tournament requires a win and persists each unlock across reload',async({p
   };
  });
  await page.goto('/');
- await expect(page.locator('.level-card')).toHaveCount(40);
+ await expect(page.locator('.level-card')).toHaveCount(60);
  await expect(page.locator('#level')).toHaveCount(0);
  await page.getByRole('button',{name:'Tournament Unlock the next stage'}).click();
  const stage=n=>page.locator(`[data-level="${n}"][data-series=tournament]`);
- await expect(stage(1)).toBeEnabled();await expect(stage(2)).toBeDisabled();await expect(stage(40)).toBeDisabled();
+ await expect(stage(1)).toBeEnabled();await expect(stage(2)).toBeDisabled();await expect(stage(60)).toBeDisabled();
  await stage(1).click();await expect(page.getByRole('button',{name:'Undo'})).toBeDisabled();
  page.on('dialog',d=>d.accept());
  await page.getByRole('button',{name:'Resign'}).click();
@@ -84,10 +84,10 @@ test('tournament requires a win and persists each unlock across reload',async({p
  await page.getByRole('button',{name:'Tournament ladder'}).click();
  await expect(stage(1)).toHaveClass(/won/);await expect(stage(2)).toBeEnabled();await expect(stage(3)).toBeDisabled();
  await page.reload();await page.getByRole('button',{name:'Tournament Unlock the next stage'}).click();
- await expect(page.getByText('1 of 40 stages won')).toBeVisible();await expect(stage(2)).toBeEnabled();await expect(stage(3)).toBeDisabled();
+ await expect(page.getByText('1 of 60 stages won')).toBeVisible();await expect(stage(2)).toBeEnabled();await expect(stage(3)).toBeDisabled();
  await page.getByRole('button',{name:'Computer levels Play any opponent'}).click();
- await page.locator('[data-level="40"][data-series=practice]').click();
- await expect(page.locator('.count')).toHaveText('4000');
+ await page.locator('[data-level="60"][data-series=practice]').click();
+ await expect(page.locator('.count')).toHaveText('6000');
 });
 
 test.describe('Android-style system navigation',()=>{
@@ -107,7 +107,7 @@ test.describe('Android-style system navigation',()=>{
   await page.goBack();
   await expect(page).toHaveURL(/#online$/);
   await page.goBack();
-  await expect(page.getByRole('heading',{name:'All 40 levels'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'All 60 levels'})).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(/#online$/);
   await page.goBack();
@@ -126,7 +126,7 @@ test.describe('Android-style system navigation',()=>{
   await page.goBack();
   await expect(page.getByRole('heading',{name:'The GOZIE Cup'})).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading',{name:'All 40 levels'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'All 60 levels'})).toBeVisible();
  });
  test('Back dismisses pawn promotion before leaving the board',async({page})=>{
   await page.goto('/');
@@ -144,7 +144,7 @@ test.describe('Android-style system navigation',()=>{
   await page.getByRole('button',{name:'Promote to queen'}).click();
   await expect(page.locator('[data-square=a8] .piece')).toHaveText('♛');
   await page.goBack();
-  await expect(page.getByRole('heading',{name:'All 40 levels'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'All 60 levels'})).toBeVisible();
  });
 });
 
@@ -156,7 +156,7 @@ test('offline service worker does not intercept Firebase reserved auth navigatio
  // A Firebase handler must fail normally offline, never display the app's
  // cached index.html as a fake OAuth handler.
  await expect(authPage.goto('/__/auth/handler')).rejects.toThrow(/ERR_INTERNET_DISCONNECTED/);
- await expect(page.locator('.level-card')).toHaveCount(40);
+ await expect(page.locator('.level-card')).toHaveCount(60);
 });
 
 test.describe('computer premoves',()=>{
@@ -212,4 +212,17 @@ test.describe('computer premoves',()=>{
   await expect(sq('e5').locator('.piece.black')).toHaveCount(1);
   await expect(page.locator('.queued-from')).toHaveCount(0);
  });
+});
+
+test('existing 40-stage champions can continue into the new 60-stage Cup',async({page})=>{
+ await page.addInitScript(()=>localStorage.setItem('gozie-tournament-v1',JSON.stringify({completed:40})));
+ await page.goto('/#tournament');
+ await expect(page.getByText('40 of 60 stages won')).toBeVisible();
+ await expect(page.locator('[data-series=tournament][data-level="40"]')).toBeEnabled();
+ await expect(page.locator('[data-series=tournament][data-level="41"]')).toBeEnabled();
+ await expect(page.locator('[data-series=tournament][data-level="42"]')).toBeDisabled();
+ await expect(page.locator('[data-series=tournament][data-level="60"]')).toBeDisabled();
+ await page.locator('[data-series=tournament][data-level="41"]').click();
+ await expect(page.locator('.opponent-summary .count')).toHaveText('4100');
+ await expect(page.locator('.opponent-summary')).toContainText('41/60');
 });

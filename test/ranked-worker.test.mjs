@@ -50,8 +50,8 @@ test('legacy 800 display migrates only accounts without any rated games',()=>{
 
 test('rated computer result is authoritative, separate and applied once',()=>{
  const{invoke,store}=fixture();
- assert.throws(()=>invoke('alice','startComputer',{level:41,minutes:10,color:'w'}),/Invalid computer level/);
- assert.throws(()=>invoke('alice','startComputer',{level:40,minutes:10,color:'w'},false),/Verify your email/);
+ assert.throws(()=>invoke('alice','startComputer',{level:61,minutes:10,color:'w'}),/Invalid computer level/);
+ assert.throws(()=>invoke('alice','startComputer',{level:60,minutes:10,color:'w'},false),/Verify your email/);
  const {gameId}=invoke('alice','startComputer',{level:20,minutes:10,color:'w'});
  assert.throws(()=>invoke('bob','game',{gameId}),/Game not found/);
  assert.throws(()=>invoke('alice','startComputer',{level:1,minutes:10,color:'w'}),/active match/);
@@ -72,4 +72,17 @@ test('rated computer result is authoritative, separate and applied once',()=>{
  store.applyComputerMove('alice',b,0,'e2e4');invoke('alice','resign',{gameId:b});
  assert.equal(invoke('alice','profile').computerGames,2);
  assert.ok(invoke('alice','profile').computerRating<800);
+});
+
+test('new 60-tier ladder admits the final stages and freezes conservative opponent weights',()=>{
+ const {invoke,advance}=fixture();
+ let previous=0;
+ for(let level=41;level<=60;level++){
+  const {gameId}=invoke('alice','startComputer',{level,minutes:10,color:'w'});
+  const g=invoke('alice','game',{gameId});assert.equal(g.black.rating,level*100);assert.ok(g.opponentRating>previous&&g.opponentRating<g.black.rating);previous=g.opponentRating;
+  // Use distinct logical timestamps to avoid start-rate limiter during tests.
+  advance(700000);
+  invoke('alice','resign',{gameId});
+ }
+ assert.equal(invoke('alice','profile').computerGames,20);assert.equal(invoke('alice','profile').rating,0);
 });
