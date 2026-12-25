@@ -8,3 +8,5 @@ playwright-report/
 test-results/
 .wrangler/
 .dev.vars*
+
+worker/stockfish-factory.generated.js

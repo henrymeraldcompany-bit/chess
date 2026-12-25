@@ -47,3 +47,29 @@ test('legacy 800 display migrates only accounts without any rated games',()=>{
  assert.equal(migrated.dispatch('alice',true,'topPlayers').data[0].uid,'bob');
  assert.equal(new RankedStore(sql,transaction).profile('bob').rating,800);
 });
+
+test('rated computer result is authoritative, separate and applied once',()=>{
+ const{invoke,store}=fixture();
+ assert.throws(()=>invoke('alice','startComputer',{level:41,minutes:10,color:'w'}),/Invalid computer level/);
+ assert.throws(()=>invoke('alice','startComputer',{level:40,minutes:10,color:'w'},false),/Verify your email/);
+ const {gameId}=invoke('alice','startComputer',{level:20,minutes:10,color:'w'});
+ assert.throws(()=>invoke('bob','game',{gameId}),/Game not found/);
+ assert.throws(()=>invoke('alice','startComputer',{level:1,minutes:10,color:'w'}),/active match/);
+ assert.equal(store.computerPosition('alice',gameId),null);
+ invoke('alice','submitMove',{gameId,from:'f2',to:'f3',ply:0});
+ assert.equal(store.computerPosition('alice',gameId).ply,1);
+ assert.throws(()=>invoke('alice','submitMove',{gameId,from:'e7',to:'e5',ply:1}),/computer is thinking/);
+ store.applyComputerMove('alice',gameId,1,'e7e5');
+ assert.deepEqual(store.applyComputerMove('alice',gameId,1,'e7e5').changes,[]);
+ invoke('alice','submitMove',{gameId,from:'g2',to:'g4',ply:2});
+ store.applyComputerMove('alice',gameId,3,'d8h4');
+ const g=invoke('alice','game',{gameId}),p=invoke('alice','profile');
+ assert.equal(g.result,'0-1');assert.equal(g.status,'finished');assert.equal(p.computerGames,1);assert.equal(p.computerLosses,1);
+ assert.equal(p.rating,0);assert.equal(p.games,0);assert.equal(p.computerRating,800);assert.equal(invoke('alice','topComputerPlayers')[0].uid,'alice');
+ assert.throws(()=>invoke('alice','resign',{gameId}),/finished/);assert.equal(invoke('alice','profile').computerGames,1);
+ const b=invoke('alice','startComputer',{level:1,minutes:10,color:'b'}).gameId;
+ assert.equal(store.computerPosition('alice',b).ply,0);
+ store.applyComputerMove('alice',b,0,'e2e4');invoke('alice','resign',{gameId:b});
+ assert.equal(invoke('alice','profile').computerGames,2);
+ assert.ok(invoke('alice','profile').computerRating<800);
+});

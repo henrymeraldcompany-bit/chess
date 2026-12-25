@@ -158,3 +158,58 @@ test('offline service worker does not intercept Firebase reserved auth navigatio
  await expect(authPage.goto('/__/auth/handler')).rejects.toThrow(/ERR_INTERNET_DISCONNECTED/);
  await expect(page.locator('.level-card')).toHaveCount(40);
 });
+
+test.describe('computer premoves',()=>{
+ test.beforeEach(async({page})=>{
+  // Hold only the opponent's legal reply to let a player genuinely queue
+  // while it is the opponent's turn. Real board rules/client remain intact.
+  await page.addInitScript(()=>{
+   const RealWorker=window.Worker;
+   window.Worker=class{
+    constructor(url,opts){if(!String(url).includes('bot.worker'))return new RealWorker(url,opts)}
+    terminate(){this.stopped=true}
+    postMessage({id}){window.replyBot=move=>{if(!this.stopped)this.onmessage?.({data:{id,move}})}}
+   };
+  });
+  await page.goto('/');await expect(page.locator('#splash')).toHaveCount(0);
+  await page.locator('[data-level="1"][data-series=practice]').click();
+ });
+ test('queues, replaces, cancels and executes on the actual next turn',async({page})=>{
+  const sq=s=>page.locator('[data-square='+s+']');
+  await sq('e2').click();await sq('e4').click();
+  await expect(page.locator('.panel h2')).toContainText('Bot thinking');
+  await sq('g1').click();await expect(sq('f3')).toHaveClass(/premove-target/);await sq('f3').click();
+  await expect(sq('g1')).toHaveClass(/queued-from/);await expect(sq('f3')).toHaveClass(/queued-to/);
+  await page.keyboard.press('Escape');await expect(page.locator('.queued-from')).toHaveCount(0);
+  await sq('g1').click();await sq('f3').click();
+  await sq('d2').click();await sq('d4').click();
+  await expect(sq('g1')).not.toHaveClass(/queued-from/);await expect(sq('d2')).toHaveClass(/queued-from/);
+  await expect(page.locator('#premove-hint')).toContainText('d2 → d4');
+  await page.evaluate(()=>window.replyBot('e7e5'));
+  await expect(page.locator('.moves')).toContainText('d4');
+  await expect(sq('d4')).toHaveClass(/last/);await expect(page.locator('.queued-from')).toHaveCount(0);
+  await sq('g1').click();await sq('f3').click();await expect(sq('f3')).toHaveClass(/queued-to/);
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();await expect(sq('f3')).not.toHaveClass(/queued-to/);
+  await sq('g1').click();await sq('f3').click();await page.getByRole('button',{name:'Premoves on'}).click();
+  await expect(page.locator('.queued-from')).toHaveCount(0);await sq('g1').click();await sq('f3').click();await expect(page.locator('.queued-from')).toHaveCount(0);
+  await page.getByRole('button',{name:'Premoves off'}).click();await expect(page.getByRole('button',{name:'Premoves on'})).toBeVisible();
+  await page.evaluate(()=>window.replyBot('d7d5'));await expect(page.locator('.moves')).toContainText('d5');
+  await expect(page.locator('.moves')).not.toContainText('Nf3');
+ });
+ test('a speculative illegal capture is canceled and Black can queue the first reply',async({page})=>{
+  const sq=s=>page.locator('[data-square='+s+']');
+  await sq('e2').click();await sq('e4').click();await sq('e4').click();await sq('d5').click();
+  await expect(sq('d5')).toHaveClass(/queued-to/);
+  await page.evaluate(()=>window.replyBot('e7e5'));
+  await expect(page.locator('#toast')).toContainText('Premove canceled');
+  await expect(sq('e4').locator('.piece')).toHaveCount(1);
+  await expect(page.locator('.moves')).not.toContainText('exd5');
+  page.on('dialog',d=>d.accept());
+  await page.locator('#color').selectOption('b');
+  await expect(page.locator('.panel h2')).toContainText('Bot thinking');
+  await sq('e7').click();await sq('e5').click();await expect(sq('e5')).toHaveClass(/queued-to/);
+  await page.evaluate(()=>window.replyBot('e2e4'));await expect(page.locator('.moves')).toContainText('e5');
+  await expect(sq('e5').locator('.piece.black')).toHaveCount(1);
+  await expect(page.locator('.queued-from')).toHaveCount(0);
+ });
+});

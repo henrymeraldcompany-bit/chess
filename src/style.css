@@ -110,3 +110,29 @@ body{background:radial-gradient(ellipse at 80% 0%,#243c2a 0%,#101710 58%);line-h
 }
 @media(max-width:350px){.play-tabs button small{display:none}.hero-art{opacity:.7}.hero-actions button{font-size:10px}.level-card>strong{font-size:22px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* Premoves are visually distinct from confirmed moves and legal move dots. */
+.sq.premove-target::after{content:"";position:absolute;width:27%;height:27%;border:2px dashed rgba(130,39,66,.88);border-radius:50%;background:rgba(255,218,228,.32);pointer-events:none}
+.sq.queued-from,.sq.queued-to{background:#db8ca0!important;box-shadow:inset 0 0 0 3px #a33150}
+.sq.queued-to::after{content:"";position:absolute;inset:13%;border:2px dashed #6c1831;border-radius:50%;pointer-events:none}
+.sq.pending-move:not(.queued-from):not(.queued-to){outline:2px dashed #f4cd75;outline-offset:-3px}
+.premove-controls{display:flex;flex-direction:column;gap:6px;border:1px solid #394d3c;background:#1a2b20;border-radius:12px;margin-top:9px;padding:10px}
+.premove-actions{display:flex;align-items:center;gap:8px}
+.premove-actions button{font-size:12px;font-weight:750;padding:8px 10px}
+.premove-actions .premove-on{color:#d7efbf;border-color:#7caa62;background:#294630}
+.premove-actions .cancel-premove{color:#ffc7d4;border-color:#a7546a;background:#452735}
+.premove-controls small{font-size:11px}
+.premove-controls .queued-notice{color:#ffc2cf;font-weight:700}
+.premove-controls .premove-help{color:#9cab9d}
+.live-sync{display:flex;align-items:center;gap:8px;color:#f4d286;font-size:12px;background:#37392b;border:1px solid #666043;padding:10px;border-radius:10px}
+.sync-pulse{width:8px;height:8px;border-radius:50%;background:#f3c96f;animation:syncPulse 1s ease-in-out infinite alternate}
+@keyframes syncPulse{to{opacity:.35;transform:scale(.75)}}
+
+/* Rated computer controls and distinct account statistics. */
+.rated-options{margin:16px 0;display:flex;flex-direction:column;gap:12px}
+.rated-options strong{font-size:1.1rem}.rated-options small,.computer-rating-card small{display:block}
+.rated-options .row{flex-wrap:wrap;gap:10px;align-items:center}
+.rated-options label{display:flex;gap:6px;align-items:center;font-size:.85rem}
+.rated-options select{max-width:112px}
+.computer-rating-card{margin:20px 0;padding:16px;border:1px solid var(--border,#36463d);border-radius:14px;background:rgba(120,174,116,.08)}
+.computer-rating{display:block;font-size:2.4rem;font-weight:800;color:#b4e294}

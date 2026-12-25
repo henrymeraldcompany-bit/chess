@@ -8,10 +8,13 @@ const displayedRating=p=>p.games===0?0:p.rating;
 // Zero means no rated results, not an estimated playing strength. The first
 // completed match places a player using the usual provisional Elo baseline.
 const calculationRating=p=>p.games===0?800:p.rating;
-const profileView=p=>p&&({uid:p.uid,handle:p.handle,displayName:p.displayName,country:p.country,rating:displayedRating(p),games:p.games,wins:p.wins,draws:p.draws,losses:p.losses});
+const profileView=p=>p&&({uid:p.uid,handle:p.handle,displayName:p.displayName,country:p.country,rating:displayedRating(p),games:p.games,wins:p.wins,draws:p.draws,losses:p.losses,computerRating:p.computerRating??0,computerGames:p.computerGames??0,computerWins:p.computerWins??0,computerDraws:p.computerDraws??0,computerLosses:p.computerLosses??0});
 const gview=g=>g&&g.status==='active'?{...g,white:profileView(g.white),black:profileView(g.black)}:g;
 const gameOutcome=g=>g.isCheckmate()?{result:g.turn()==='w'?'0-1':'1-0',reason:'Checkmate'}:g.isStalemate()?{result:'½-½',reason:'Stalemate'}:g.isThreefoldRepetition()?{result:'½-½',reason:'Threefold repetition'}:g.isInsufficientMaterial()?{result:'½-½',reason:'Insufficient material'}:g.isDraw()?{result:'½-½',reason:'Draw'}:null;
-const elo=(a,b,s)=>Math.round(32*(s-1/(1+10**((b-a)/400))));
+const elo=(a,b,s,k=32)=>Math.round(k*(s-1/(1+10**((b-a)/400))));
+// Level labels are nominal challenge points; the Stockfish lite engine is not a calibrated 4000 Elo human player.
+const botRating=level=>Math.min(3200,level*100);
+const botProfile=level=>({uid:'bot:computer_'+level,handle:'DIFFICULTY',displayName:'GOZIE Bot '+level,country:'',rating:level*100});
 export class RankedStore{
  constructor(sql,transaction,now=()=>Date.now(),uuid=()=>crypto.randomUUID()){
   this.sql=sql;this.transaction=transaction;this.now=now;this.uuid=uuid;
@@ -26,7 +29,8 @@ export class RankedStore{
    'CREATE INDEX IF NOT EXISTS games_white ON games(white, status, created)',
    'CREATE INDEX IF NOT EXISTS games_black ON games(black, status, created)',
    'CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY, uid TEXT NOT NULL, expires INTEGER NOT NULL)',
-   'CREATE INDEX IF NOT EXISTS tickets_expires ON tickets(expires)'
+   'CREATE INDEX IF NOT EXISTS tickets_expires ON tickets(expires)',
+   'CREATE TABLE IF NOT EXISTS ticket_auth(ticket TEXT PRIMARY KEY, verified INTEGER NOT NULL, expires INTEGER NOT NULL)'
   ])sql.exec(statement);
   // One-time migration resets only players who have never completed a ranked
   // match. Rated players, match history and wins/losses are not rewritten.
@@ -48,6 +52,16 @@ export class RankedStore{
  verifyGame(uid,id){const g=this.getGame(id);assert(g&&g.players.includes(uid),'Game not found',404);return g}
  ensureRanked(uid,verified){assert(verified,'Verify your email before playing ranked games.',403);assert(this.profile(uid),'Complete your profile first.',403)}
  finish(g,result,patch={}){
+  if(g.kind==='computer'){
+   const color=g.humanColor, p=this.profile(g.players[0]),score=result.result==='½-½'?.5:result.result===(color==='w'?'1-0':'0-1')?1:0;
+   const n=p.computerGames??0,old=p.computerRating??0,base=n?old:800;
+   const delta=elo(base,botRating(g.level),score,n<30?40:20);
+   p.computerRating=Math.max(100,base+delta);p.computerGames=n+1;
+   for(const key of ['computerWins','computerDraws','computerLosses'])p[key]??=0;
+   p[score===1?'computerWins':score===0?'computerLosses':'computerDraws']++;
+   this.saveProfile(p);
+   Object.assign(g,patch,result,{status:'finished',finishedAt:this.now(),ratingDelta:{[color]:p.computerRating-old},computerRating:p.computerRating});this.saveGame(g);return;
+  }
   const w=this.profile(g.white.uid),b=this.profile(g.black.uid);const score=result.result==='1-0'?1:result.result==='0-1'?0:.5;const delta=elo(calculationRating(w),calculationRating(b),score);
   const oldW=displayedRating(w),oldB=displayedRating(b);
   function apply(p,s,r){p.rating=Math.max(100,calculationRating(p)+r);p.games++;if(s===1)p.wins++;else if(s===0)p.losses++;else p.draws++}
@@ -68,11 +82,21 @@ export class RankedStore{
    }
    if(method==='profile')return{data:profileView(this.profile(uid)),changes};
    if(method==='state')return{data:this.state(uid),changes};
-   if(method==='ticket'){this.sql.exec('DELETE FROM tickets WHERE expires<?',t);const outstanding=this.one('SELECT COUNT(*) AS count FROM tickets WHERE uid=?',uid).count;assert(outstanding<5,'Too many connection attempts',429);const ticket=this.uuid();this.sql.exec('INSERT INTO tickets(ticket,uid,expires) VALUES(?,?,?)',ticket,uid,t+30000);return{data:{ticket},changes}}
+   if(method==='ticket'){this.sql.exec('DELETE FROM tickets WHERE expires<?',t);const outstanding=this.one('SELECT COUNT(*) AS count FROM tickets WHERE uid=?',uid).count;assert(outstanding<5,'Too many connection attempts',429);const ticket=this.uuid(),sessionExpires=Math.min(t+25*60000,Number.isFinite(data.sessionExpires)?data.sessionExpires:t+25*60000);this.sql.exec('DELETE FROM ticket_auth WHERE expires<?',t);this.sql.exec('INSERT INTO tickets(ticket,uid,expires) VALUES(?,?,?)',ticket,uid,t+30000);this.sql.exec('INSERT INTO ticket_auth(ticket,verified,expires) VALUES(?,?,?)',ticket,verified?1:0,sessionExpires);return{data:{ticket,sessionExpires},changes}}
    if(method==='findPlayers'){const prefix=String(data.prefix||'');assert(/^[a-z0-9_]{1,20}$/.test(prefix),'Invalid username search');return{data:this.rows('SELECT data FROM profiles WHERE handle>=? AND handle<? ORDER BY handle LIMIT 20',prefix,prefix+'\uffff').map(x=>profileView(parse(x.data))),changes}}
+   if(method==='topComputerPlayers')return{data:this.rows("SELECT data FROM profiles WHERE json_extract(data, '$.computerGames')>0 ORDER BY json_extract(data, '$.computerRating') DESC,handle LIMIT 30").map(x=>profileView(parse(x.data))),changes};
    if(method==='topPlayers')return{data:this.rows("SELECT data FROM profiles WHERE rating>0 AND json_extract(data, '$.games')>0 ORDER BY rating DESC,handle LIMIT 30").map(x=>profileView(parse(x.data))),changes};
    if(method==='game')return{data:gview(this.verifyGame(uid,data.gameId)),changes};
    this.ensureRanked(uid,verified);
+   if(method==='startComputer'){
+    const level=data.level,minutes=data.minutes,color=data.color,series=data.series==='tournament'?'tournament':'practice';
+    assert(Number.isInteger(level)&&level>=1&&level<=40,'Invalid computer level');assert([3,5,10,15,30].includes(minutes),'Invalid time control');assert(['w','b'].includes(color),'Invalid color');
+    assert(!this.active(uid),'Finish or resign your active match first.');
+    const recent=this.one("SELECT COUNT(*) AS count FROM games WHERE (white=? OR black=?) AND created>? AND json_extract(data,'$.kind')='computer'",uid,uid,t-600000).count;assert(recent<15,'Too many recent computer games. Wait a moment.',429);
+    const human=profileView(this.profile(uid)),bot=botProfile(level),ms=minutes*60000,white=color==='w'?human:bot,black=color==='b'?human:bot;
+    const g={id:this.uuid(),kind:'computer',level,series,humanColor:color,white,black,players:[uid],clocks:{w:ms,b:ms},turn:'w',turnAt:t,moves:[],status:'active',createdAt:t,minutes};
+    this.sql.exec('INSERT INTO games(id,white,black,status,created,data) VALUES(?,?,?,?,?,?)',g.id,white.uid,black.uid,g.status,t,json(g));return{data:{gameId:g.id},changes:[uid]};
+   }
    if(method==='createChallenge'){
     const to=identifier(data.to),minutes=Number(data.minutes);assert(uid!==to,'You cannot challenge yourself');assert([3,5,10,15,30].includes(minutes),'Invalid time control');
     const p=this.profile(uid),q=this.profile(to);assert(q,'Player not found',404);assert(!this.active(uid)&&!this.active(to),'One of the players is already in a match.');
@@ -92,10 +116,12 @@ export class RankedStore{
    if(!['submitMove','resign','claimTimeout'].includes(method))throw Object.assign(new Error('Unknown operation'),{status:404});
    const g=this.verifyGame(uid,data.gameId);assert(g.status==='active','This game is finished',409);
    const remaining=Math.max(0,g.clocks[g.turn]-(t-g.turnAt));
+   if(g.kind==='computer'&&g.turn!==g.humanColor&&method==='claimTimeout')assert(false,'The computer is thinking.');
+   if(g.kind==='computer'&&g.turn!==g.humanColor&&method==='submitMove')assert(false,'The computer is thinking.');
    if(method==='claimTimeout'||method==='submitMove'&&!remaining){assert(!remaining,'Clock has not expired');this.finish(g,{result:g.turn==='w'?'0-1':'1-0',reason:'Time expired'},{clocks:{...g.clocks,[g.turn]:0}});return{data:{finished:true},changes:g.players}}
    if(method==='resign'){this.finish(g,{result:g.white.uid===uid?'0-1':'1-0',reason:'Resignation'});return{data:{finished:true},changes:g.players}}
    assert(Number.isInteger(data.ply)&&g.moves.length===data.ply,'Board changed. Try again.',409);
-   const color=g.white.uid===uid?'w':'b';assert(g.turn===color,'It is not your turn',403);
+   const color=g.kind==='computer'?g.humanColor:g.white.uid===uid?'w':'b';assert(g.turn===color,'It is not your turn',403);
    assert(typeof data.from==='string'&&/^[a-h][1-8]$/.test(data.from)&&typeof data.to==='string'&&/^[a-h][1-8]$/.test(data.to)&&(!data.promotion||/^[qrbn]$/.test(data.promotion)),'Invalid move');
    const chess=new Chess();for(const m of g.moves)chess.move(m);let move;try{move=chess.move({from:data.from,to:data.to,promotion:data.promotion||undefined})}catch{assert(false,'Illegal move')};assert(move,'Illegal move');
    const patch={moves:[...g.moves,move.san],turn:chess.turn(),turnAt:t,clocks:{...g.clocks,[color]:remaining}};const result=gameOutcome(chess);
@@ -103,5 +129,17 @@ export class RankedStore{
    return{data:{finished:!!result},changes:g.players};
   })
  }
- consumeTicket(ticket){return this.transaction(()=>{const r=this.one('SELECT uid,expires FROM tickets WHERE ticket=?',identifier(ticket));assert(r&&r.expires>=this.now(),'Expired connection ticket',401);this.sql.exec('DELETE FROM tickets WHERE ticket=?',ticket);return r.uid})}
+ computerPosition(uid,id){const g=this.verifyGame(uid,id);if(g.kind!=='computer'||g.status!=='active'||g.turn===g.humanColor)return null;const chess=new Chess();for(const m of g.moves)chess.move(m);return{fen:chess.fen(),level:g.level,ply:g.moves.length}}
+ applyComputerMove(uid,id,ply,lan){return this.transaction(()=>{
+  const g=this.verifyGame(uid,id);if(g.kind!=='computer'||g.status!=='active'||g.turn===g.humanColor||g.moves.length!==ply)return{changes:[]};
+  const chess=new Chess();for(const m of g.moves)chess.move(m);let move;
+  try{move=chess.move({from:lan.slice(0,2),to:lan.slice(2,4),promotion:lan[4]})}catch{assert(false,'Invalid computer move',503)}
+  const t=this.now(),color=g.turn;
+  // Engine work cannot be made to flag by a client delaying a request. The
+  // human clock begins only once the authoritative reply is committed.
+  const patch={moves:[...g.moves,move.san],turn:chess.turn(),turnAt:t,clocks:{...g.clocks,[color]:Math.max(1000,g.clocks[color]-Math.min(1000,Math.max(0,t-g.turnAt)))}};const result=gameOutcome(chess);
+  if(result)this.finish(g,result,patch);else{Object.assign(g,patch);this.saveGame(g)}
+  return{changes:g.players};
+ })}
+ consumeTicket(ticket,withAuth=false){return this.transaction(()=>{const r=this.one('SELECT uid,expires FROM tickets WHERE ticket=?',identifier(ticket));assert(r&&r.expires>=this.now(),'Expired connection ticket',401);const a=this.one('SELECT verified,expires FROM ticket_auth WHERE ticket=?',ticket);this.sql.exec('DELETE FROM tickets WHERE ticket=?',ticket);this.sql.exec('DELETE FROM ticket_auth WHERE ticket=?',ticket);return withAuth?{uid:r.uid,verified:a?.verified===1,expires:a?.expires??0}:r.uid})}
 }

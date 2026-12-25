@@ -13,3 +13,14 @@ class_name = "RankedChess"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RankedChess"]
+
+[[durable_objects.bindings]]
+name = "BOT_ENGINE"
+class_name = "BotEngine"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["BotEngine"]
+
+[build]
+command = "node scripts/prepare-server-engine.mjs"

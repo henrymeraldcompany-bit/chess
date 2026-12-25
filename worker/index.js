@@ -1,6 +1,7 @@
 import {DurableObject} from 'cloudflare:workers';
 import {createRemoteJWKSet,jwtVerify,decodeJwt} from 'jose';
 import {RankedStore,assert} from './core.js';
+export {BotEngine} from './bot-engine.js';
 import {originAllowed} from './origins.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...headers}});
@@ -17,7 +18,7 @@ async function authenticate(req,env){
   try{({payload:p}=await jwtVerify(token,keys,{issuer:'https://securetoken.google.com/'+env.FIREBASE_PROJECT,audience:env.FIREBASE_PROJECT,algorithms:['RS256'],requiredClaims:['exp','iat','sub','auth_time']}))}catch{assert(false,'Invalid or expired sign-in',401)}
   assert(typeof p.auth_time==='number'&&p.auth_time<=Math.floor(Date.now()/1000)+5,'Invalid sign-in',401);
  }
- assert(typeof p.sub==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(p.sub),'Invalid user',401);return{uid:p.sub,verified:p.email_verified===true,token};
+ assert(typeof p.sub==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(p.sub),'Invalid user',401);return{uid:p.sub,verified:p.email_verified===true,token,expires:Number.isFinite(p.exp)?p.exp*1000:Date.now()+3600000};
 }
 async function firestoreProfile(user,env){
  const base=env.TEST_MODE==='true'?'http://127.0.0.1:8080':'https://firestore.googleapis.com';
@@ -26,7 +27,7 @@ async function firestoreProfile(user,env){
  assert(fields.uid?.stringValue===user.uid,'Invalid profile identity',403);
  return{handle:fields.handle?.stringValue,displayName:fields.displayName?.stringValue,country:fields.country?.stringValue}
 }
-const operations=new Set(['syncProfile','profile','state','ticket','findPlayers','topPlayers','game','createChallenge','respondChallenge','submitMove','resign','claimTimeout']);
+const operations=new Set(['syncProfile','profile','state','ticket','findPlayers','topPlayers','game','createChallenge','respondChallenge','submitMove','resign','claimTimeout','startComputer','resumeComputer','topComputerPlayers']);
 export default {
  async fetch(req,env){
   const url=new URL(req.url),origin=req.headers.get('Origin');
@@ -44,34 +45,57 @@ export default {
    const user=await authenticate(req,env);
    const raw=await req.text();assert(raw.length<12000,'Request too large',413);let body;try{body=JSON.parse(raw)}catch{assert(false,'Invalid request')}
    assert(body&&operations.has(body.method),'Unknown operation',404);
-   const data=body.method==='syncProfile'?await firestoreProfile(user,env):body.data||{};
+   const data=body.method==='syncProfile'?await firestoreProfile(user,env):body.method==='ticket'?{sessionExpires:user.expires}:body.data||{};
    const res=await stub.fetch('https://ranked.internal/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid:user.uid,verified:user.verified,method:body.method,data})});
    return cors(res,origin);
   }catch(e){return cors(error(e),origin)}
  }
 };
 export class RankedChess extends DurableObject{
- constructor(ctx,env){super(ctx,env);this.ctx=ctx;ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'));this.store=new RankedStore(ctx.storage.sql,fn=>ctx.storage.transactionSync(fn))}
+ constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.botJobs=new Map();ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'));this.store=new RankedStore(ctx.storage.sql,fn=>ctx.storage.transactionSync(fn))}
  notify(uids){
   for(const uid of new Set(uids)){
    const message=JSON.stringify({type:'state',data:this.store.state(uid)});
    for(const ws of this.ctx.getWebSockets(uid))try{ws.send(message)}catch{}
   }
  }
+ async advanceComputer(uid,id){
+  if(!id||this.botJobs.has(id))return this.botJobs.get(id);
+  const position=this.store.computerPosition(uid,id);if(!position)return;
+  const job=(async()=>{const stub=this.env.BOT_ENGINE.get(this.env.BOT_ENGINE.idFromName(id));const response=await stub.fetch('https://computer.internal/move',{method:'POST',body:JSON.stringify(position)});const j=await response.json();assert(response.ok&&typeof j.move==='string','Computer temporarily unavailable. Resume the game to retry.',503);
+   const result=this.store.applyComputerMove(uid,id,position.ply,j.move);if(result.changes.length)this.notify(result.changes);
+  })();this.botJobs.set(id,job);try{await job}finally{this.botJobs.delete(id)}
+ }
  async fetch(req){
   const url=new URL(req.url);
   try{
    if(url.pathname==='/ws'){
-    const uid=this.store.consumeTicket(url.searchParams.get('ticket'));const pair=new WebSocketPair();const client=pair[0],server=pair[1];
+    const session=this.store.consumeTicket(url.searchParams.get('ticket'),true),uid=session.uid;const pair=new WebSocketPair();const client=pair[0],server=pair[1];
     // Avoid unlimited concurrent stale browser tabs while allowing phone + desktop.
     const old=this.ctx.getWebSockets(uid);for(const socket of old.slice(0,Math.max(0,old.length-3)))try{socket.close(1000,'New connection')}catch{}
-    this.ctx.acceptWebSocket(server,[uid]);server.send(JSON.stringify({type:'state',data:this.store.state(uid)}));return new Response(null,{status:101,webSocket:client})
+    this.ctx.acceptWebSocket(server,[uid]);server.serializeAttachment(session);server.send(JSON.stringify({type:'state',data:this.store.state(uid)}));return new Response(null,{status:101,webSocket:client})
    }
    assert(url.pathname==='/api'&&req.method==='POST','Unknown operation',404);
-   const{uid,verified,method,data}=await req.json();const result=this.store.dispatch(uid,verified,method,data);if(result.changes.length)this.notify(result.changes);return json({data:result.data});
+   const{uid,verified,method,data}=await req.json();if(method==='resumeComputer'){this.store.ensureRanked(uid,verified);await this.advanceComputer(uid,data.gameId);return json({data:this.store.dispatch(uid,verified,'game',data).data})}
+   const result=this.store.dispatch(uid,verified,method,data);if(result.changes.length)this.notify(result.changes);
+   const gameId=method==='startComputer'?result.data.gameId:method==='submitMove'?data.gameId:null;
+   if(gameId){const game=this.store.verifyGame(uid,gameId);if(game.kind==='computer')this.ctx.waitUntil(this.advanceComputer(uid,gameId).catch(()=>{}))}
+   return json({data:method==='submitMove'?{...result.data,game:this.store.dispatch(uid,verified,'game',{gameId:data.gameId}).data}:result.data});
   }catch(e){return error(e)}
  }
- webSocketMessage(ws,message){if(message==='ping')ws.send('pong');else ws.close(1003,'Read-only connection')}
+ async webSocketMessage(ws,message){
+  if(message==='ping'){ws.send('pong');return}
+  let reqId=null;
+  try{
+   assert(typeof message==='string'&&message.length<2048,'Invalid move request');const body=JSON.parse(message);reqId=body.id;
+   assert(typeof reqId==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(reqId)&&body.method==='submitMove','Invalid move request');
+   const session=ws.deserializeAttachment();assert(session&&session.expires>Date.now(),'Connection expired. Reconnecting.',401);
+   const result=this.store.dispatch(session.uid,session.verified,'submitMove',body.data||{});
+   if(result.changes.length)this.notify(result.changes);
+   ws.send(JSON.stringify({type:'reply',id:reqId,data:{...result.data,game:this.store.dispatch(session.uid,session.verified,'game',{gameId:body.data.gameId}).data}}));
+   const id=body.data.gameId;const game=this.store.verifyGame(session.uid,id);if(game.kind==='computer')this.ctx.waitUntil(this.advanceComputer(session.uid,id).catch(()=>{}));
+  }catch(e){if(reqId){try{ws.send(JSON.stringify({type:'reply',id:reqId,error:e.status?e.message:'Move could not be confirmed',status:e.status||500}))}catch{}}else try{ws.close(1003,'Invalid message')}catch{}}
+ }
  webSocketClose(ws,code,reason){try{ws.close(code,reason)}catch{}}
  webSocketError(ws){try{ws.close(1011,'Reconnect')}catch{}}
 }
