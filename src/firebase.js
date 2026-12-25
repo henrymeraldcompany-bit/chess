@@ -1,3 +1,4 @@
+import {createGoogleSignIn,useGoogleRedirect} from './google-auth.js';
 import {createRankedClient} from './ranked-worker.js';
 import {initializeApp} from 'firebase/app';
 import {getAuth,connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,onAuthStateChanged} from 'firebase/auth';
@@ -12,7 +13,8 @@ const app=initializeApp(emulated?{apiKey:'demo-gozie-chess-key',authDomain:'demo
 export const auth=getAuth(app),db=getFirestore(app),functions=getFunctions(app,'us-central1');
 if(emulated){connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});connectFirestoreEmulator(db,'127.0.0.1',8080);connectFunctionsEmulator(functions,'127.0.0.1',5001)}
 const ranked=workerEnabled?createRankedClient(auth,workerUrl.replace(/\/$/,'')):null;
-export async function google(){const provider=new GoogleAuthProvider();try{return await signInWithPopup(auth,provider)}catch(e){if(e.code==='auth/popup-blocked'&&['gozie-chess.firebaseapp.com','gozie-chess.web.app'].includes(location.hostname))return signInWithRedirect(auth,provider);throw e}}
+const googleProvider=()=>{const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});return provider};
+export const google=createGoogleSignIn({preferRedirect:!emulated&&useGoogleRedirect(location.hostname),redirect:()=>signInWithRedirect(auth,googleProvider()),popup:()=>signInWithPopup(auth,googleProvider())});
 export async function emailLogin(email,password,signup){if(signup){const result=await createUserWithEmailAndPassword(auth,email,password);await sendEmailVerification(result.user);return result}return signInWithEmailAndPassword(auth,email,password)}
 export const resetPassword=email=>sendPasswordResetEmail(auth,email);
 export {signOut,onAuthStateChanged,getRedirectResult,sendEmailVerification};

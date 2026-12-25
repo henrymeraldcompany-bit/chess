@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createGoogleSignIn,useGoogleRedirect,googleSignInMessage} from '../src/google-auth.js';
+test('Firebase hosted Google auth uses redirect and deduplicates repeated taps',async()=>{
+ assert(useGoogleRedirect('gozie-chess.web.app'));assert(useGoogleRedirect('gozie-chess.firebaseapp.com'));assert(!useGoogleRedirect('127.0.0.1'));
+ let release,calls=0,popup=0;const signIn=createGoogleSignIn({preferRedirect:true,redirect:()=>{calls++;return new Promise(r=>release=r)},popup:()=>{popup++}});
+ const one=signIn(),two=signIn();assert.equal(one,two);assert.equal(calls,1);assert.equal(popup,0);release('ok');assert.equal(await two,'ok');
+ const next=signIn();assert.equal(calls,2);release('ok');await next;
+});
+test('local emulator popup does not expose Firebase error codes to player',async()=>{
+ let count=0;const signIn=createGoogleSignIn({preferRedirect:false,redirect:()=>assert.fail('redirect'),popup:()=>{count++;return Promise.reject({code:'auth/cancelled-popup-request'})}});
+ await assert.rejects(signIn(),e=>e.code==='auth/cancelled-popup-request');await assert.rejects(signIn());assert.equal(count,2);assert.match(googleSignInMessage({code:'auth/cancelled-popup-request'}),/try again/i);
+});

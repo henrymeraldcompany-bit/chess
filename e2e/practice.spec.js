@@ -147,3 +147,14 @@ test.describe('Android-style system navigation',()=>{
   await expect(page.getByRole('heading',{name:'All 40 levels'})).toBeVisible();
  });
 });
+
+test('offline service worker does not intercept Firebase reserved auth navigation',async({page,context})=>{
+ await page.goto('/');
+ await page.evaluate(async()=>{await navigator.serviceWorker.ready;if(!navigator.serviceWorker.controller)await new Promise(resolve=>navigator.serviceWorker.addEventListener('controllerchange',resolve,{once:true}))});
+ const authPage=await context.newPage();
+ await context.setOffline(true);
+ // A Firebase handler must fail normally offline, never display the app's
+ // cached index.html as a fake OAuth handler.
+ await expect(authPage.goto('/__/auth/handler')).rejects.toThrow(/ERR_INTERNET_DISCONNECTED/);
+ await expect(page.locator('.level-card')).toHaveCount(40);
+});
