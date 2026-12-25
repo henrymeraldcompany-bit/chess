@@ -3,6 +3,8 @@ import {createRemoteJWKSet,jwtVerify,decodeJwt} from 'jose';
 import {RankedStore,assert} from './core.js';
 export {BotEngine} from './bot-engine.js';
 import {originAllowed} from './origins.js';
+import {enginePreset} from '../src/engine.js';
+import {serverSearchTimeout} from '../src/engine-reliability.js';
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...headers}});
 const error=e=>json({error:e.status?e.message:'Server temporarily unavailable'},e.status||500);
@@ -52,19 +54,57 @@ export default {
  }
 };
 export class RankedChess extends DurableObject{
- constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.botJobs=new Map();ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'));this.store=new RankedStore(ctx.storage.sql,fn=>ctx.storage.transactionSync(fn))}
+ constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.botJobs=new Map();this.alarmPlan=Promise.resolve();ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'));this.store=new RankedStore(ctx.storage.sql,fn=>ctx.storage.transactionSync(fn))}
  notify(uids){
   for(const uid of new Set(uids)){
    const message=JSON.stringify({type:'state',data:this.store.state(uid)});
    for(const ws of this.ctx.getWebSockets(uid))try{ws.send(message)}catch{}
   }
  }
- async advanceComputer(uid,id){
+ // One shared alarm wakes the persisted bot queue after a retry delay or an
+ // interrupted attempt's lease expires. Never depend only on an open client.
+ scheduleBotAlarm(){
+  // Serialize alarm changes from concurrent games. Successful searches cancel
+  // an unnecessary lease alarm when no other computer job is waiting.
+  const plan=this.alarmPlan.then(async()=>{
+   const existing=await this.ctx.storage.getAlarm(),next=this.store.computerJobs()[0];
+   if(!next){if(existing!==null)await this.ctx.storage.deleteAlarm();return}
+   const due=Math.max(Date.now()+100,next.due);
+   if(existing===null||existing>due||existing<=Date.now())await this.ctx.storage.setAlarm(due);
+  });
+  this.alarmPlan=plan.catch(()=>{});return plan;
+ }
+ async alarm(){
+  const due=this.store.computerJobs().filter(j=>j.due<=Date.now()).slice(0,4);
+  await Promise.allSettled(due.map(j=>this.advanceComputer(j.uid,j.id)));
+  await this.scheduleBotAlarm();
+ }
+ async advanceComputer(uid,id,manual=false){
   if(!id||this.botJobs.has(id))return this.botJobs.get(id);
-  const position=this.store.computerPosition(uid,id);if(!position)return;
-  const job=(async()=>{const stub=this.env.BOT_ENGINE.get(this.env.BOT_ENGINE.idFromName(id));const response=await stub.fetch('https://computer.internal/move',{method:'POST',body:JSON.stringify(position)});const j=await response.json();assert(response.ok&&typeof j.move==='string','Computer temporarily unavailable. Resume the game to retry.',503);
-   const result=this.store.applyComputerMove(uid,id,position.ply,j.move);if(result.changes.length)this.notify(result.changes);
-  })();this.botJobs.set(id,job);try{await job}finally{this.botJobs.delete(id)}
+  const attempt=this.store.beginComputerAttempt(uid,id,manual);if(attempt.changes.length)this.notify(attempt.changes);
+  const position=attempt.position;
+  if(!position){await this.scheduleBotAlarm();return}
+  const job=(async()=>{
+   let timeout;
+   try{
+    // Every retry starts a fresh engine DO. A hung previous engine cannot
+    // block the next attempt, and the exact level/search preset is retained.
+    const engineId=position.attempts===1?id:id+':'+position.ply+':'+position.token;
+    const stub=this.env.BOT_ENGINE.get(this.env.BOT_ENGINE.idFromName(engineId));
+    const response=await Promise.race([
+     stub.fetch('https://computer.internal/move',{method:'POST',body:JSON.stringify({fen:position.fen,level:position.level,attempt:position.attempts})}),
+     new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Engine deadline exceeded')),serverSearchTimeout(enginePreset(position.level)))})
+    ]);
+    const j=await response.json();assert(response.ok&&typeof j.move==='string','Computer temporarily unavailable.',503);
+    const result=this.store.applyComputerMove(uid,id,position.ply,j.move,position.token);if(result.changes.length)this.notify(result.changes);
+   }catch(e){
+    console.warn('Computer search interrupted',e?.message||'unavailable');
+    const result=this.store.failComputerAttempt(uid,id,position.ply,position.token);if(result.changes.length)this.notify(result.changes);
+   }finally{clearTimeout(timeout)}
+  })();
+  this.botJobs.set(id,job);
+  try{await this.scheduleBotAlarm();await job}
+  finally{if(this.botJobs.get(id)===job)this.botJobs.delete(id);await this.scheduleBotAlarm()}
  }
  async fetch(req){
   const url=new URL(req.url);
@@ -73,10 +113,10 @@ export class RankedChess extends DurableObject{
     const session=this.store.consumeTicket(url.searchParams.get('ticket'),true),uid=session.uid;const pair=new WebSocketPair();const client=pair[0],server=pair[1];
     // Avoid unlimited concurrent stale browser tabs while allowing phone + desktop.
     const old=this.ctx.getWebSockets(uid);for(const socket of old.slice(0,Math.max(0,old.length-3)))try{socket.close(1000,'New connection')}catch{}
-    this.ctx.acceptWebSocket(server,[uid]);server.serializeAttachment(session);server.send(JSON.stringify({type:'state',data:this.store.state(uid)}));return new Response(null,{status:101,webSocket:client})
+    this.ctx.acceptWebSocket(server,[uid]);server.serializeAttachment(session);const state=this.store.state(uid);server.send(JSON.stringify({type:'state',data:state}));if(session.verified){const pending=state.games.find(g=>g.kind==='computer'&&g.status==='active'&&g.turn!==g.humanColor&&g.engineSearch?.phase!=='paused');if(pending)this.ctx.waitUntil(this.advanceComputer(uid,pending.id).catch(()=>{}))}return new Response(null,{status:101,webSocket:client})
    }
    assert(url.pathname==='/api'&&req.method==='POST','Unknown operation',404);
-   const{uid,verified,method,data}=await req.json();if(method==='resumeComputer'){this.store.ensureRanked(uid,verified);await this.advanceComputer(uid,data.gameId);return json({data:this.store.dispatch(uid,verified,'game',data).data})}
+   const{uid,verified,method,data}=await req.json();if(method==='resumeComputer'){this.store.ensureRanked(uid,verified);this.store.verifyGame(uid,data.gameId);this.ctx.waitUntil(this.advanceComputer(uid,data.gameId,data.manual===true).catch(()=>{}));return json({data:this.store.dispatch(uid,verified,'game',data).data})}
    const result=this.store.dispatch(uid,verified,method,data);if(result.changes.length)this.notify(result.changes);
    const gameId=method==='startComputer'?result.data.gameId:method==='submitMove'?data.gameId:null;
    if(gameId){const game=this.store.verifyGame(uid,gameId);if(game.kind==='computer')this.ctx.waitUntil(this.advanceComputer(uid,gameId).catch(()=>{}))}

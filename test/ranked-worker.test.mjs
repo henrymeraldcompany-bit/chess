@@ -86,3 +86,46 @@ test('new 60-tier ladder admits the final stages and freezes conservative oppone
  }
  assert.equal(invoke('alice','profile').computerGames,20);assert.equal(invoke('alice','profile').rating,0);
 });
+
+test('computer engine failures preserve position, rating and human clock and retry per ply',()=>{
+ const {invoke,store,advance}=fixture();
+ const {gameId}=invoke('alice','startComputer',{level:60,minutes:3,color:'w'});
+ invoke('alice','submitMove',{gameId,from:'e2',to:'e4',ply:0});
+ const original=invoke('alice','game',{gameId}),humanMs=original.clocks.w;
+ const first=store.beginComputerAttempt('alice',gameId).position;assert.equal(first.level,60);assert.equal(first.ply,1);
+ assert.equal(store.beginComputerAttempt('alice',gameId,true).position,null);
+ assert.equal(invoke('alice','game',{gameId}).engineSearch.token,undefined);
+ assert.equal(invoke('alice','game',{gameId}).engineSearch.phase,'thinking');
+ assert.equal(store.computerJobs()[0].id,gameId);
+ advance(20000);store.failComputerAttempt('alice',gameId,1,first.token);
+ let game=invoke('alice','game',{gameId});assert.equal(game.engineSearch.phase,'retry');assert.deepEqual(store.applyComputerMove('alice',gameId,1,'e7e5',first.token).changes,[]);assert.deepEqual(game.moves,['e4']);assert.equal(game.clocks.w,humanMs);assert.equal(invoke('alice','profile').computerGames??0,0);
+ assert.throws(()=>invoke('alice','claimTimeout',{gameId}),/computer is thinking/);
+ assert.equal(store.beginComputerAttempt('alice',gameId).position,null);
+ advance(500);const second=store.beginComputerAttempt('alice',gameId).position;assert.equal(second.level,60);assert.equal(second.fen,first.fen);assert.equal(second.attempts,2);
+ assert.deepEqual(store.applyComputerMove('alice',gameId,1,'e7e5',first.token).changes,[]);
+ assert.deepEqual(store.failComputerAttempt('alice',gameId,1,first.token).changes,[]);
+ store.failComputerAttempt('alice',gameId,1,second.token);advance(1600);
+ const third=store.beginComputerAttempt('alice',gameId).position;assert.equal(third.attempts,3);
+ store.failComputerAttempt('alice',gameId,1,third.token);game=invoke('alice','game',{gameId});assert.equal(game.engineSearch.phase,'paused');assert.deepEqual(store.applyComputerMove('alice',gameId,1,'e7e5',third.token).changes,[]);assert.deepEqual(store.computerJobs(),[]);
+ advance(180000);assert.equal(store.beginComputerAttempt('alice',gameId).position,null);assert.equal(game.clocks.w,humanMs);
+ const manual=store.beginComputerAttempt('alice',gameId,true).position;assert.equal(manual.attempts,1);assert.equal(manual.level,60);
+ assert.deepEqual(store.applyComputerMove('alice',gameId,1,'e7e5',third.token).changes,[]);
+ store.applyComputerMove('alice',gameId,1,'e7e5',manual.token);
+ game=invoke('alice','game',{gameId});assert.deepEqual(game.moves,['e4','e5']);assert.equal(game.turn,'w');assert.equal(game.clocks.w,humanMs);assert.equal(game.engineSearch,null);
+ assert.equal(invoke('alice','profile').computerGames??0,0);assert.deepEqual(store.applyComputerMove('alice',gameId,1,'e7e5',manual.token).changes,[]);
+});
+
+test('interrupted search lease is recovered after state reload without duplicate moves',()=>{
+ const {invoke,store,advance,sql,transaction}=fixture();
+ const {gameId}=invoke('alice','startComputer',{level:60,minutes:5,color:'b'});
+ const first=store.beginComputerAttempt('alice',gameId).position;
+ const lease=invoke('alice','game',{gameId}).engineSearch.leaseUntil;
+ advance(100000);
+ const reloaded=new RankedStore(sql,transaction,()=>lease+100,()=> 'reload_retry');
+ const second=reloaded.beginComputerAttempt('alice',gameId).position;
+ assert.equal(second.attempts,2);assert.equal(second.ply,0);assert.equal(second.level,60);
+ assert.deepEqual(reloaded.applyComputerMove('alice',gameId,0,'e2e4',first.token).changes,[]);
+ reloaded.applyComputerMove('alice',gameId,0,'e2e4',second.token);
+ const g=invoke('alice','game',{gameId});assert.deepEqual(g.moves,['e4']);assert.equal(g.clocks.b,300000);
+ assert.deepEqual(reloaded.computerJobs(),[]);
+});

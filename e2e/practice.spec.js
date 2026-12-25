@@ -226,3 +226,45 @@ test('existing 40-stage champions can continue into the new 60-stage Cup',async(
  await expect(page.locator('.opponent-summary .count')).toHaveText('4100');
  await expect(page.locator('.opponent-summary')).toContainText('41/60');
 });
+
+test('level 60 retries an interrupted engine at the same strength, ignores stale replies and pauses clocks',async({page})=>{
+ await page.addInitScript(()=>{
+  const RealWorker=window.Worker;
+  window.engineRequests=[];window.failEngine=true;
+  window.Worker=class{
+   constructor(url,opts){if(!String(url).includes('bot.worker'))return new RealWorker(url,opts)}
+   terminate(){this.stopped=true}
+   postMessage(data){
+    const {id,fen,level}=data;
+    window.engineRequests.push({id,fen,level,availableMs:data.availableMs});
+    if(window.failEngine){
+     setTimeout(()=>this.onmessage?.({data:{id,error:'Engine interrupted'}}),20);
+     // Simulate an incorrectly delivered late result after the failure.
+     setTimeout(()=>this.onmessage?.({data:{id,move:'e7e5'}}),80);
+    }else setTimeout(()=>this.onmessage?.({data:{id,move:'e7e5'}}),80);
+   }
+  };
+ });
+ await page.goto('/');await expect(page.locator('#splash')).toHaveCount(0);
+ await page.locator('[data-level="60"][data-series=practice]').click();await expect(page.locator('.count')).toHaveText('6000');
+ await page.locator('[data-square=e2]').click();await page.locator('[data-square=e4]').click();
+ await expect(page.locator('#clock-b')).toHaveText('ENGINE');
+ const humanClock=await page.locator('#clock-w').innerText();
+ await page.locator('[data-square=g1]').click();await page.locator('[data-square=f3]').click();
+ await expect(page.locator('[data-square=f3]')).toHaveClass(/queued-to/);
+ await expect(page.getByRole('button',{name:'Retry engine'})).toBeVisible({timeout:12000});
+ await expect(page.locator('.panel h2')).toContainText('Engine paused');
+ await expect(page.locator('.moves')).not.toContainText('e5');
+ expect(await page.evaluate(()=>window.engineRequests.length)).toBe(3);
+ expect(await page.evaluate(()=>window.engineRequests.every(r=>r.level===60&&r.fen===window.engineRequests[0].fen&&r.availableMs===Infinity))).toBeTruthy();
+ await page.waitForTimeout(400);await expect(page.locator('#clock-w')).toHaveText(humanClock);
+ expect(await page.evaluate(()=>window.engineRequests.length)).toBe(3);
+ // Persisted premove remains attached to the actual position and runs only
+ // after a successful legal reply, even following a failed retry budget.
+ await page.evaluate(()=>{window.failEngine=false});
+ await page.getByRole('button',{name:'Retry engine'}).click();
+ await expect(page.locator('.moves')).toContainText('e5');
+ await expect(page.locator('.moves')).toContainText('Nf3');
+ await expect(page.locator('.queued-to')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.engineRequests[3].level)).toBe(60);
+});

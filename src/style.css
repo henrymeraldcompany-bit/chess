@@ -139,3 +139,48 @@ body{background:radial-gradient(ellipse at 80% 0%,#243c2a 0%,#101710 58%);line-h
 /* New engine challenge chapters. */
 .level-chapter.ruby{--accent:#f2b9bc;--tone:#633b47}
 .level-chapter.platinum{--accent:#cfe5f5;--tone:#3c566b}
+
+/* A responsive settings card, with independent grid cells instead of the
+   generic flex rows that squeezed mobile labels into individual letters. */
+.rated-options.card{display:grid;gap:14px;padding:18px;border-radius:18px;background:linear-gradient(145deg,#243228,#1c2720);border-color:#415744;min-width:0;overflow-wrap:normal}
+.rated-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0}
+.rated-header .eyebrow{font-size:10px;letter-spacing:.13em;color:#a8c9a1}
+.rated-score{display:flex;align-items:baseline;gap:9px;margin-top:4px;flex-wrap:wrap}
+.rated-score strong{font-size:2.1rem;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.05em;color:#c7eda9}
+.rated-score span{font-size:12px;color:#b9c5b7;white-space:nowrap}
+.rated-badge{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;white-space:nowrap;font-size:11px;font-weight:700;padding:7px 10px;border:1px solid #506050;border-radius:99px;background:#18231b;color:#c4cdc2}
+.rated-badge i{height:7px;width:7px;border-radius:50%;background:#879987}
+.rated-badge.is-rated{color:#cdeab6;border-color:#648954;background:#2b422c}
+.rated-badge.is-rated i{background:#b4e493;box-shadow:0 0 8px #b4e49366}
+.rated-copy{font-size:13px;color:#adbdad;line-height:1.45}
+.rated-controls{display:grid;grid-template-columns:minmax(185px,1.3fr) repeat(2,minmax(105px,1fr));gap:10px;align-items:end;min-width:0}
+.rated-controls.cup-controls{grid-template-columns:minmax(185px,1.3fr) minmax(170px,2fr)}
+.rated-options .rated-mode{display:flex;width:100%;min-width:0;align-items:center;gap:10px;text-align:left;padding:10px 11px;border-radius:12px;border:1px solid #4e6251;background:#19251d;box-shadow:none;min-height:57px;color:#e7efe4}
+.rated-mode.is-rated{border-color:#71965e;background:#2d422d;box-shadow:inset 0 0 0 1px #85a86e33}
+.rated-mode-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:#66885333;color:#c9ecab;font-size:21px;flex-shrink:0}
+.rated-mode-copy{min-width:0;flex:1;display:grid;gap:2px}
+.rated-options .rated-mode-copy strong{font-size:13px;font-weight:800;line-height:1.2;white-space:normal;overflow-wrap:normal}
+.rated-options .rated-mode-copy small{font-size:10px;line-height:1.3;color:#b6c5b5;white-space:normal}
+.rated-switch{display:flex;align-items:center;width:35px;height:20px;background:#435448;border-radius:99px;padding:3px;flex-shrink:0;transition:background .15s ease}
+.rated-switch>span{width:14px;height:14px;background:#d0d8ce;border-radius:50%;box-shadow:0 1px 3px #0005;transition:transform .15s ease}
+.rated-mode.is-rated .rated-switch{background:#a8d98b}
+.rated-mode.is-rated .rated-switch>span{transform:translateX(15px);background:#18321b}
+.rated-chevron{font-size:19px;flex-shrink:0;color:#cbe4bc}
+.rated-options .rated-setting{display:grid;gap:6px;min-width:0;align-items:stretch}
+.rated-setting>span{font-size:11px;font-weight:750;letter-spacing:.035em;color:#bdcabc;white-space:nowrap}
+.rated-options .rated-setting select{width:100%;min-width:0;max-width:none;background:#18241c;border:1px solid #445a47;border-radius:11px;padding:11px 9px;color:#f0f5ed;min-height:44px;font-size:14px}
+.rated-cup-settings{display:grid;grid-template-columns:auto auto;align-items:center;gap:3px 12px;padding:8px 12px;background:#19251d;border:1px solid #445a47;border-radius:12px;font-size:12px}
+.rated-cup-settings span{color:#aab9a9}.rated-cup-settings strong{font-size:13px;text-align:right}
+.rated-loading{font-size:12px;color:#c6e4b6;display:flex;gap:8px;align-items:center}
+.rated-loading:before{content:'';width:8px;height:8px;border-radius:50%;background:#b4e493;animation:sync-pulse 1s infinite alternate}
+.account-restore .muted{line-height:1.5}
+@media(max-width:640px){
+ .rated-options.card{padding:15px;gap:12px}
+ .rated-controls,.rated-controls.cup-controls{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .rated-controls .rated-mode,.rated-cup-settings{grid-column:1 / -1}
+ .rated-options .rated-mode{min-height:58px;padding:10px 12px}
+ .rated-options .rated-mode-copy strong{font-size:14px}
+ .rated-options .rated-mode-copy small{font-size:11px}
+ .rated-options .rated-setting select{font-size:14px}
+}
+@media(max-width:340px){.rated-options.card{padding:12px}.rated-badge{font-size:10px;padding:6px 8px}.rated-score strong{font-size:1.9rem}.rated-score span{font-size:11px}}

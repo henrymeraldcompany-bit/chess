@@ -1,5 +1,7 @@
 import {Chess} from 'chess.js';
 import {validLevel,opponentRating} from '../src/difficulty.js';
+import {enginePreset} from '../src/engine.js';
+import {MAX_ENGINE_ATTEMPTS,engineRetryDelay,serverLeaseTimeout,validLan} from '../src/engine-reliability.js';
 export const assert=(yes,message,status=400)=>{if(!yes)throw Object.assign(new Error(message),{status})};
 const identifier=x=>{assert(typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x),'Invalid ID');return x};
 const handle=x=>{assert(typeof x==='string'&&/^[a-z0-9_]{3,20}$/.test(x),'Invalid username');return x};
@@ -10,7 +12,7 @@ const displayedRating=p=>p.games===0?0:p.rating;
 // completed match places a player using the usual provisional Elo baseline.
 const calculationRating=p=>p.games===0?800:p.rating;
 const profileView=p=>p&&({uid:p.uid,handle:p.handle,displayName:p.displayName,country:p.country,rating:displayedRating(p),games:p.games,wins:p.wins,draws:p.draws,losses:p.losses,computerRating:p.computerRating??0,computerGames:p.computerGames??0,computerWins:p.computerWins??0,computerDraws:p.computerDraws??0,computerLosses:p.computerLosses??0});
-const gview=g=>g&&g.status==='active'?{...g,white:profileView(g.white),black:profileView(g.black)}:g;
+const gview=g=>{if(!g||g.status!=='active')return g;const engineSearch=g.engineSearch?{...g.engineSearch}:null;if(engineSearch)delete engineSearch.token;return{...g,engineSearch,white:profileView(g.white),black:profileView(g.black)}};
 const gameOutcome=g=>g.isCheckmate()?{result:g.turn()==='w'?'0-1':'1-0',reason:'Checkmate'}:g.isStalemate()?{result:'½-½',reason:'Stalemate'}:g.isThreefoldRepetition()?{result:'½-½',reason:'Threefold repetition'}:g.isInsufficientMaterial()?{result:'½-½',reason:'Insufficient material'}:g.isDraw()?{result:'½-½',reason:'Draw'}:null;
 const elo=(a,b,s,k=32)=>Math.round(k*(s-1/(1+10**((b-a)/400))));
 // Preserve the expected-score weights of matches started before this release.
@@ -29,6 +31,7 @@ export class RankedStore{
    'CREATE TABLE IF NOT EXISTS games(id TEXT PRIMARY KEY, white TEXT NOT NULL, black TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, data TEXT NOT NULL)',
    'CREATE INDEX IF NOT EXISTS games_white ON games(white, status, created)',
    'CREATE INDEX IF NOT EXISTS games_black ON games(black, status, created)',
+   "CREATE INDEX IF NOT EXISTS games_active_computer ON games(status) WHERE status='active' AND json_extract(data,'$.kind')='computer'",
    'CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY, uid TEXT NOT NULL, expires INTEGER NOT NULL)',
    'CREATE INDEX IF NOT EXISTS tickets_expires ON tickets(expires)',
    'CREATE TABLE IF NOT EXISTS ticket_auth(ticket TEXT PRIMARY KEY, verified INTEGER NOT NULL, expires INTEGER NOT NULL)'
@@ -61,7 +64,7 @@ export class RankedStore{
    for(const key of ['computerWins','computerDraws','computerLosses'])p[key]??=0;
    p[score===1?'computerWins':score===0?'computerLosses':'computerDraws']++;
    this.saveProfile(p);
-   Object.assign(g,patch,result,{status:'finished',finishedAt:this.now(),ratingDelta:{[color]:p.computerRating-old},computerRating:p.computerRating});this.saveGame(g);return;
+   Object.assign(g,patch,result,{status:'finished',engineSearch:null,finishedAt:this.now(),ratingDelta:{[color]:p.computerRating-old},computerRating:p.computerRating});this.saveGame(g);return;
   }
   const w=this.profile(g.white.uid),b=this.profile(g.black.uid);const score=result.result==='1-0'?1:result.result==='0-1'?0:.5;const delta=elo(calculationRating(w),calculationRating(b),score);
   const oldW=displayedRating(w),oldB=displayedRating(b);
@@ -125,20 +128,57 @@ export class RankedStore{
    const color=g.kind==='computer'?g.humanColor:g.white.uid===uid?'w':'b';assert(g.turn===color,'It is not your turn',403);
    assert(typeof data.from==='string'&&/^[a-h][1-8]$/.test(data.from)&&typeof data.to==='string'&&/^[a-h][1-8]$/.test(data.to)&&(!data.promotion||/^[qrbn]$/.test(data.promotion)),'Invalid move');
    const chess=new Chess();for(const m of g.moves)chess.move(m);let move;try{move=chess.move({from:data.from,to:data.to,promotion:data.promotion||undefined})}catch{assert(false,'Illegal move')};assert(move,'Illegal move');
-   const patch={moves:[...g.moves,move.san],turn:chess.turn(),turnAt:t,clocks:{...g.clocks,[color]:remaining}};const result=gameOutcome(chess);
+   const patch={moves:[...g.moves,move.san],turn:chess.turn(),turnAt:t,clocks:{...g.clocks,[color]:remaining},...(g.kind==='computer'?{engineSearch:null}:{})};const result=gameOutcome(chess);
    if(result)this.finish(g,result,patch);else{Object.assign(g,patch);this.saveGame(g)}
    return{data:{finished:!!result},changes:g.players};
   })
  }
  computerPosition(uid,id){const g=this.verifyGame(uid,id);if(g.kind!=='computer'||g.status!=='active'||g.turn===g.humanColor)return null;const chess=new Chess();for(const m of g.moves)chess.move(m);return{fen:chess.fen(),level:g.level,ply:g.moves.length}}
- applyComputerMove(uid,id,ply,lan){return this.transaction(()=>{
-  const g=this.verifyGame(uid,id);if(g.kind!=='computer'||g.status!=='active'||g.turn===g.humanColor||g.moves.length!==ply)return{changes:[]};
+ // Each bot ply has its own persisted bounded attempt budget and lease. This
+ // survives reconnects, DO eviction and interrupted waitUntil work. Old
+ // games with no engineSearch field start normally on their next resume.
+ beginComputerAttempt(uid,id,manual=false){return this.transaction(()=>{
+  const g=this.verifyGame(uid,id),t=this.now();if(g.kind!=='computer'||g.status!=='active'||g.turn===g.humanColor)return{changes:[],position:null};
+  const ply=g.moves.length,current=g.engineSearch?.ply===ply?g.engineSearch:null;
+  if(current?.phase==='thinking'&&current.leaseUntil>t)return{changes:[],position:null};
+  if(current?.phase==='retry'&&current.nextRetryAt>t&&!manual)return{changes:[],position:null};
+  if(current?.phase==='paused'&&!manual)return{changes:[],position:null};
+  const exhausted=(current?.attempts||0)>=MAX_ENGINE_ATTEMPTS;
+  if(exhausted&&!manual){g.engineSearch={ply,attempts:MAX_ENGINE_ATTEMPTS,phase:'paused',revision:(current?.revision??0)+1};this.saveGame(g);return{changes:g.players,position:null}}
+  // Manual retries can restart an exhausted budget only after its lease has
+  // expired; concurrent clicks never create another search for a live lease.
+  const attempts=exhausted&&manual||current?.phase==='paused'&&manual?1:(current?.attempts||0)+1;
+  const token=this.uuid(),leaseUntil=t+serverLeaseTimeout(enginePreset(g.level));
+  g.engineSearch={ply,attempts,phase:'thinking',leaseUntil,token,revision:(current?.revision??0)+1};this.saveGame(g);
+  return{changes:g.players,position:{...this.computerPosition(uid,id),attempts,token}};
+ })}
+ failComputerAttempt(uid,id,ply,token){return this.transaction(()=>{
+  const g=this.verifyGame(uid,id),search=g.engineSearch;
+  if(g.kind!=='computer'||g.status!=='active'||g.turn===g.humanColor||g.moves.length!==ply||search?.token!==token)return{changes:[]};
+  const attempts=search.attempts;
+  g.engineSearch=attempts>=MAX_ENGINE_ATTEMPTS?{ply,attempts,phase:'paused',revision:(search.revision??0)+1}:{ply,attempts,phase:'retry',revision:(search.revision??0)+1,nextRetryAt:this.now()+engineRetryDelay(attempts)};
+  this.saveGame(g);return{changes:g.players};
+ })}
+ computerJobs(){
+  const t=this.now(),list=[];
+  for(const row of this.rows("SELECT data FROM games WHERE status='active' AND json_extract(data,'$.kind')='computer' AND json_extract(data,'$.turn')<>json_extract(data,'$.humanColor')")){
+   const g=parse(row.data),search=g.engineSearch?.ply===g.moves.length?g.engineSearch:null;
+   if(search?.phase==='paused')continue;
+   const due=search?.phase==='thinking'?search.leaseUntil:search?.phase==='retry'?search.nextRetryAt:t;
+   list.push({id:g.id,uid:g.players[0],due:Number.isFinite(due)?due:t});
+  }
+  return list.sort((a,b)=>a.due-b.due);
+ }
+ applyComputerMove(uid,id,ply,lan,token){return this.transaction(()=>{
+  const g=this.verifyGame(uid,id);if(g.kind!=='computer'||g.status!=='active'||g.turn===g.humanColor||g.moves.length!==ply||(g.engineSearch?(g.engineSearch.phase!=='thinking'||g.engineSearch.token!==token):token!==undefined))return{changes:[]};
+  assert(validLan(lan),'Invalid computer move',503);
   const chess=new Chess();for(const m of g.moves)chess.move(m);let move;
   try{move=chess.move({from:lan.slice(0,2),to:lan.slice(2,4),promotion:lan[4]})}catch{assert(false,'Invalid computer move',503)}
+  assert(move,'Invalid computer move',503);
   const t=this.now(),color=g.turn;
-  // Engine work cannot be made to flag by a client delaying a request. The
-  // human clock begins only once the authoritative reply is committed.
-  const patch={moves:[...g.moves,move.san],turn:chess.turn(),turnAt:t,clocks:{...g.clocks,[color]:Math.max(1000,g.clocks[color]-Math.min(1000,Math.max(0,t-g.turnAt)))}};const result=gameOutcome(chess);
+  // No bot retry or computation delay can be charged to the human. The
+  // human clock begins only once an authoritative legal reply is committed.
+  const patch={moves:[...g.moves,move.san],turn:chess.turn(),turnAt:t,engineSearch:null,clocks:{...g.clocks,[color]:Math.max(1000,g.clocks[color]-Math.min(1000,Math.max(0,t-g.turnAt)))}};const result=gameOutcome(chess);
   if(result)this.finish(g,result,patch);else{Object.assign(g,patch);this.saveGame(g)}
   return{changes:g.players};
  })}

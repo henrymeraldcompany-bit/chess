@@ -1,8 +1,9 @@
 import {createGoogleSignIn,useGoogleRedirect,needsGoogleAlias} from './google-auth.js';
+import {restoreProfile,bounded,validProfile} from './profile-restore.js';
 import {createRankedClient} from './ranked-worker.js';
 import {initializeApp} from 'firebase/app';
 import {getAuth,connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,onAuthStateChanged} from 'firebase/auth';
-import {getFirestore,connectFirestoreEmulator,doc,getDoc,query,collection,where,orderBy,limit,getDocs,onSnapshot,runTransaction,serverTimestamp} from 'firebase/firestore';
+import {getFirestore,connectFirestoreEmulator,doc,getDoc,getDocFromServer,query,collection,where,orderBy,limit,getDocs,onSnapshot,runTransaction,serverTimestamp} from 'firebase/firestore';
 import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/functions';
 const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
 const emulated=local&&import.meta.env.VITE_USE_EMULATORS==='true';
@@ -21,8 +22,13 @@ export async function emailLogin(email,password,signup){if(signup){const result=
 export const resetPassword=email=>sendPasswordResetEmail(auth,email);
 export {signOut,onAuthStateChanged,getRedirectResult,sendEmailVerification};
 const showUnrated=p=>p&&p.games===0?{...p,rating:0}:p;
-export const getProfile=async uid=>{const profile=showUnrated((await getDoc(doc(db,'profiles',uid))).data());if(!profile||!ranked)return profile;try{return {...profile,...await ranked.api('syncProfile')}}catch{return {...profile,rating:null,rankedUnavailable:true}}};
-export async function createProfile(user,handle,displayName,country){const profile=doc(db,'profiles',user.uid),claim=doc(db,'handles',handle);const result=await runTransaction(db,async tx=>{const [old,taken]=await Promise.all([tx.get(profile),tx.get(claim)]);if(old.exists())return showUnrated(old.data());if(taken.exists())throw new Error('Username already taken. Try another.');const data={uid:user.uid,handle,displayName,country,rating:0,games:0,wins:0,draws:0,losses:0,createdAt:serverTimestamp()};tx.set(claim,{uid:user.uid});tx.set(profile,data);return data});if(!ranked)return result;try{return {...result,...await ranked.api('syncProfile')}}catch{return {...result,rating:null,rankedUnavailable:true}}}
+export const getProfile=async uid=>{
+ const ensureIdentity=()=>{if(auth.currentUser?.uid!==uid)throw Error('Account changed.');};
+ ensureIdentity();
+ const p=await restoreProfile({uid,rankedRead:ranked?()=>{ensureIdentity();return ranked.api('profile')}:null,identityRead:async()=>{ensureIdentity();const d=await getDocFromServer(doc(db,'profiles',uid));return d.exists()?d.data():null},syncRanked:ranked?()=>{ensureIdentity();return ranked.api('syncProfile')}:null});
+ ensureIdentity();return p;
+};
+export async function createProfile(user,handle,displayName,country){const profile=doc(db,'profiles',user.uid),claim=doc(db,'handles',handle);const result=await runTransaction(db,async tx=>{const [old,taken]=await Promise.all([tx.get(profile),tx.get(claim)]);if(old.exists())return showUnrated(old.data());if(taken.exists())throw new Error('Username already taken. Try another.');const data={uid:user.uid,handle,displayName,country,rating:0,games:0,wins:0,draws:0,losses:0,createdAt:serverTimestamp()};tx.set(claim,{uid:user.uid});tx.set(profile,data);return data});if(!ranked)return {...result,profileStale:false,rankedUnavailable:false};try{const p=await bounded(()=>ranked.api('syncProfile'));if(!validProfile(p,user.uid))throw Error('Profile not confirmed');return {...result,...p,profileStale:false,rankedUnavailable:false}}catch{return {...result,rating:null,rankedUnavailable:true,profileStale:true}}}
 export const findPlayers=async prefix=>ranked?ranked.api('findPlayers',{prefix}):(await getDocs(query(collection(db,'profiles'),orderBy('handle'),where('handle','>=',prefix),where('handle','<=',prefix+'\uf8ff'),limit(20)))).docs.map(d=>showUnrated(d.data()));
 export const topComputerPlayers=async()=>ranked?ranked.api('topComputerPlayers'):[];
 export const topPlayers=async()=>ranked?ranked.api('topPlayers'):(await getDocs(query(collection(db,'profiles'),orderBy('rating','desc'),limit(30)))).docs.map(d=>showUnrated(d.data())).filter(p=>p.games>0);

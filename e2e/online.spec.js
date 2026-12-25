@@ -114,6 +114,15 @@ test('verified level 60 rated computer executes a queued premove and updates onl
  await page.getByRole('button',{name:'I have verified'}).click();await expect(page.getByRole('button',{name:'I have verified'})).toHaveCount(0);
  await page.reload();await expect(page.getByPlaceholder('@username')).toBeVisible();
  await page.locator('.sidebar [data-nav=Play]').click();await expect(page.getByRole('button',{name:'Rated · On'})).toBeVisible();
+ // Mobile settings use a full-width rated toggle and two readable controls.
+ await page.setViewportSize({width:360,height:780});
+ const panel=page.locator('.rated-options'),mode=panel.locator('.rated-mode'),settings=panel.locator('.rated-setting');
+ await expect(panel).toBeVisible();await expect(settings).toHaveCount(2);
+ const [panelBox,modeBox,a,b]=await Promise.all([panel.boundingBox(),mode.boundingBox(),settings.nth(0).boundingBox(),settings.nth(1).boundingBox()]);
+ expect(panelBox.x+panelBox.width).toBeLessThanOrEqual(360);expect(modeBox.height).toBeLessThan(80);expect(Math.abs(a.y-b.y)).toBeLessThan(3);expect(a.width).toBeGreaterThan(110);expect(b.width).toBeGreaterThan(110);
+ if(process.env.E2E_SCREENSHOT){await expect(page.locator('#splash')).toHaveCount(0);await panel.evaluate(el=>el.scrollIntoView({block:'start'}));await panel.screenshot({path:process.env.E2E_SCREENSHOT})}
+ await page.setViewportSize({width:1280,height:720});
+
  await page.locator('[data-level="60"][data-series=practice]').click();await expect(page.locator('.panel-head .eyebrow')).toHaveText('Rated computer match');
  await expect(page.locator('.board .sq')).toHaveCount(64);await expect(page.locator('.count')).toHaveText('6000');
  const sq=s=>page.locator('[data-square='+s+']');
@@ -127,4 +136,43 @@ test('verified level 60 rated computer executes a queued premove and updates onl
  await expect(page.locator('.panel h2')).toContainText('Resignation',{timeout:15000});
  await page.locator('.sidebar [data-nav=Profile]').click();await expect(page.locator('.count')).toHaveText('0');
  await expect(page.locator('.computer-rating')).toHaveText(/^[1-9][0-9]+$/);
+});
+
+test('existing account never shows profile creation during a failed read and recovers without re-entering identity',async({page,context})=>{
+ test.skip(process.env.E2E_WORKER!=='true','Requires actual Cloudflare Worker and Firebase emulator');
+ const handle='restore'+Date.now().toString().slice(-10),email=handle+'@example.test';
+ await page.goto('/#profile');
+ await page.getByRole('button',{name:'New player? Create account'}).click();
+ await page.getByLabel('Email',{exact:true}).fill(email);
+ await page.getByLabel('Password',{exact:true}).fill('Test-only-12345');
+ await page.getByRole('button',{name:'Create account',exact:true}).click();
+ await page.getByLabel('Username').fill(handle);
+ await page.getByLabel('Display name').fill('Restore QA');
+ await page.getByLabel('Country').selectOption('NG');
+ await page.getByRole('button',{name:'Create profile'}).click();
+ await expect(page.getByRole('heading',{name:'Restore QA'})).toBeVisible();
+ await expect(page.locator('.computer-rating')).toHaveText('0');
+ await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('gozie-profile-cache-v2:')))).toBe(true);
+ // Even without the public local cache, a failed authoritative read is not
+ // proof of a missing profile. Block both sources, but leave Firebase auth.
+ await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('gozie-profile-cache-v2:'))localStorage.removeItem(k)});
+ const rankedPattern='http://127.0.0.1:8787/api',firestorePattern='http://127.0.0.1:8080/**';
+ const block=route=>route.abort('failed');
+ await context.route(rankedPattern,block);await context.route(firestorePattern,block);
+ await page.reload();
+ await expect(page.getByRole('heading',{name:/Loading your player account|Reconnecting to your profile/})).toBeVisible({timeout:20000});
+ await expect(page.locator('#profile-form')).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'Reconnecting to your profile'})).toBeVisible({timeout:20000});
+ await expect(page.locator('#profile-form')).toHaveCount(0);
+ await context.unroute(rankedPattern,block);await context.unroute(firestorePattern,block);
+ await expect(page.getByRole('heading',{name:'Restore QA'})).toBeVisible({timeout:30000});
+ await expect(page.locator('#profile-form')).toHaveCount(0);
+ // A warm PWA opened offline still shows its previously verified identity.
+ await page.evaluate(async()=>{await navigator.serviceWorker.ready;if(!navigator.serviceWorker.controller)await new Promise(r=>navigator.serviceWorker.addEventListener('controllerchange',r,{once:true}))});
+ await context.setOffline(true);await page.reload();
+ await expect(page.getByRole('heading',{name:'Restore QA'})).toBeVisible({timeout:15000});
+ await expect(page.locator('#profile-form')).toHaveCount(0);
+ await expect(page.getByText(/Your saved profile is available/)).toBeVisible();
+ await context.setOffline(false);
+ await expect(page.getByRole('heading',{name:'Restore QA'})).toBeVisible();
 });
