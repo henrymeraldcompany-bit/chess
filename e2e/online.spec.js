@@ -166,16 +166,38 @@ test('existing account never shows profile creation during a failed read and rec
  await expect.poll(()=>page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('gozie-profile-cache-v2:')))).toBe(true);
  // Even without the public local cache, a failed authoritative read is not
  // proof of a missing profile. Block both sources, but leave Firebase auth.
- await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('gozie-profile-cache-v2:'))localStorage.removeItem(k)});
  const rankedPattern='http://127.0.0.1:8787/api',firestorePattern='http://127.0.0.1:8080/**';
- const block=route=>route.abort('failed');
- await context.route(rankedPattern,block);await context.route(firestorePattern,block);
- await page.reload();
- await expect(page.getByRole('heading',{name:/Loading your player account|Reconnecting to your profile/})).toBeVisible({timeout:20000});
- await expect(page.locator('#profile-form')).toHaveCount(0);
- await expect(page.getByRole('heading',{name:'Reconnecting to your profile'})).toBeVisible({timeout:20000});
- await expect(page.locator('#profile-form')).toHaveCount(0);
- await context.unroute(rankedPattern,block);await context.unroute(firestorePattern,block);
+ let rankedBlocked=0,firestoreBlocked=0;
+ const blockRanked=route=>{rankedBlocked++;return route.abort('failed')};
+ const blockFirestore=route=>{firestoreBlocked++;return route.abort('failed')};
+ await context.route(rankedPattern,blockRanked);await context.route(firestorePattern,blockFirestore);
+ // Close the old page first so a live WebSocket/profile watcher cannot
+ // repopulate the cache between deletion and the new document's startup.
+ // A one-shot init script removes only the public profile cache, never auth.
+ await page.evaluate(()=>localStorage.setItem('gozie-qa-clear-profile-cache','1'));
+ await page.close();page=await context.newPage();
+ await page.addInitScript(()=>{
+  if(location.origin==='null')return;
+  try{
+   if(localStorage.getItem('gozie-qa-clear-profile-cache')!=='1')return;
+   for(const k of Object.keys(localStorage))if(k.startsWith('gozie-profile-cache-v2:'))localStorage.removeItem(k);
+   localStorage.removeItem('gozie-qa-clear-profile-cache');
+   window.__qaProfileCacheCleared=!Object.keys(localStorage).some(k=>k.startsWith('gozie-profile-cache-v2:'));
+  }catch{}
+ });
+ await page.goto('/#profile');
+ expect(await page.evaluate(()=>window.__qaProfileCacheCleared)).toBe(true);
+ try{
+  await expect(page.getByRole('heading',{name:/Loading your player account|Reconnecting to your profile/})).toBeVisible({timeout:20000});
+  await expect(page.locator('#profile-form')).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Reconnecting to your profile'})).toBeVisible({timeout:20000});
+  await expect(page.locator('#profile-form')).toHaveCount(0);
+  expect(rankedBlocked).toBeGreaterThan(0);expect(firestoreBlocked).toBeGreaterThan(0);
+ }catch(e){
+  console.error('Profile recovery QA',JSON.stringify({headings:await page.locator('h1,h2').allTextContents(),rankedBlocked,firestoreBlocked,profileForm:await page.locator('#profile-form').count(),cachePresent:await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('gozie-profile-cache-v2:')))}));
+  throw e;
+ }
+ await context.unroute(rankedPattern,blockRanked);await context.unroute(firestorePattern,blockFirestore);
  await expect(page.getByRole('heading',{name:'Restore QA'})).toBeVisible({timeout:30000});
  await expect(page.locator('#profile-form')).toHaveCount(0);
  // A warm PWA opened offline still shows its previously verified identity.
