@@ -22,11 +22,22 @@ jobs:
       - uses: actions/configure-pages@v5
       - run: npm ci
       - run: npm test
+      - run: npx playwright install --with-deps chromium
+      # Exercise the opt-in popup-free flow before publishing. Keep the
+      # actual production flag off until Google accepts the new callback.
+      - run: npm run build
+        env:
+          BASE_PATH: /chess/
+          VITE_GOOGLE_REDIRECT_READY: 'true'
+          VITE_RANKED_WORKER_URL: https://gozie-chess-ranked.gozielive.workers.dev
+      - run: npx playwright test e2e/pages.spec.js --grep 'same-tab Google'
+        env:
+          E2E_BASE_PATH: /chess/
+          E2E_GOOGLE_REDIRECT_READY: 'true'
       - run: npm run build
         env:
           BASE_PATH: /chess/
           VITE_RANKED_WORKER_URL: https://gozie-chess-ranked.gozielive.workers.dev
-      - run: npx playwright install --with-deps chromium
       - run: npx playwright test e2e/pages.spec.js
         env:
           E2E_BASE_PATH: /chess/

@@ -1,9 +1,9 @@
-import {createGoogleSignIn,useGoogleRedirect,needsGoogleAlias} from './google-auth.js';
+import {createGoogleSignIn,beginGoogleRedirect,consumeGoogleCallback,isGoogleCallback,GOOGLE_CALLBACK} from './google-auth.js';
 import {canUseLocalStorage,createSessionPreparation} from './auth-session.js';
 import {restoreProfile,bounded,validProfile} from './profile-restore.js';
 import {createRankedClient} from './ranked-worker.js';
 import {initializeApp} from 'firebase/app';
-import {initializeAuth,browserLocalPersistence,indexedDBLocalPersistence,browserSessionPersistence,browserPopupRedirectResolver,setPersistence,connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,onAuthStateChanged} from 'firebase/auth';
+import {initializeAuth,browserLocalPersistence,indexedDBLocalPersistence,browserSessionPersistence,browserPopupRedirectResolver,setPersistence,connectAuthEmulator,GoogleAuthProvider,signInWithPopup,signInWithCredential,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,onAuthStateChanged} from 'firebase/auth';
 import {getFirestore,connectFirestoreEmulator,doc,getDoc,getDocFromServer,query,collection,where,orderBy,limit,getDocs,onSnapshot,runTransaction,serverTimestamp} from 'firebase/firestore';
 import {getFunctions,connectFunctionsEmulator,httpsCallable} from 'firebase/functions';
 const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
@@ -12,14 +12,19 @@ const workerUrl=import.meta.env.VITE_RANKED_WORKER_URL||'';
 const workerEnabled=!!workerUrl&&(!emulated||local);
 export const computerRankedEnabled=workerEnabled;
 export const rankedEnabled=workerEnabled||emulated||import.meta.env.VITE_RANKED_ENABLED==='true';
-const app=initializeApp(emulated?{apiKey:'demo-gozie-chess-key',authDomain:'demo-gozie-chess.firebaseapp.com',projectId:'demo-gozie-chess',appId:'1:000000000000:web:gozie'}:{apiKey:'AIzaSyAaWfHCE7QRRKxEtkEMFExqa5grDa2urfE',authDomain:location.hostname==='gozie-chess.web.app'?'gozie-chess.web.app':'gozie-chess.firebaseapp.com',projectId:'gozie-chess',storageBucket:'gozie-chess.firebasestorage.app',messagingSenderId:'125086254573',appId:'1:125086254573:web:c7c61d16b39baea8e9d3e4'});
-export const googleRequiresAlias=needsGoogleAlias(location.hostname,import.meta.env.VITE_GOOGLE_PRIMARY_CALLBACK_READY==='true');
-const redirectHere=!emulated&&!googleRequiresAlias&&useGoogleRedirect(location.hostname);
-// Prefer durable local browser storage for the PWA. Firebase still discovers
-// and migrates its prior IndexedDB session; all storage and credentials remain
-// managed by Firebase Auth. On GitHub Pages the explicit popup resolver
-// opens the Firebase OAuth helper and returns to the same Pages session.
-export const auth=initializeAuth(app,{persistence:[browserLocalPersistence,indexedDBLocalPersistence,browserSessionPersistence],...(redirectHere?{popupRedirectResolver:browserPopupRedirectResolver}:{})}),db=getFirestore(app),functions=getFunctions(app,'us-central1');
+const app=initializeApp(emulated?{apiKey:'demo-gozie-chess-key',authDomain:'demo-gozie-chess.firebaseapp.com',projectId:'demo-gozie-chess',appId:'1:000000000000:web:gozie'}:{apiKey:'AIzaSyAaWfHCE7QRRKxEtkEMFExqa5grDa2urfE',authDomain:'gozie-chess.firebaseapp.com',projectId:'gozie-chess',storageBucket:'gozie-chess.firebasestorage.app',messagingSenderId:'125086254573',appId:'1:125086254573:web:c7c61d16b39baea8e9d3e4'});
+// The full-page GitHub callback is enabled only after the exact URI is
+// registered with Google. The existing popup is retained as a desktop fallback.
+const redirectHere=!emulated&&import.meta.env.VITE_GOOGLE_REDIRECT_READY==='true'&&location.origin+location.pathname===GOOGLE_CALLBACK;
+export const googleReturning=!emulated&&location.origin+location.pathname===GOOGLE_CALLBACK&&isGoogleCallback(location.hash);
+let googleReturnToken=null,googleReturnError=null;
+if(googleReturning){
+ try{googleReturnToken=consumeGoogleCallback(location.hash)}catch(e){googleReturnError=e}
+ // Remove the credential from the address/history before app routing or
+ // rendering. Never persist or log the ID token ourselves.
+ const clean=new URL(location.href);clean.hash='#profile';window.history.replaceState(window.history.state,'',clean);
+}
+export const auth=initializeAuth(app,{persistence:[browserLocalPersistence,indexedDBLocalPersistence,browserSessionPersistence]}),db=getFirestore(app),functions=getFunctions(app,'us-central1');
 if(emulated){connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});connectFirestoreEmulator(db,'127.0.0.1',8080);connectFunctionsEmulator(functions,'127.0.0.1',5001)}
 const ranked=workerEnabled?createRankedClient(auth,workerUrl.replace(/\/$/,'')):null;
 const prepareSession=createSessionPreparation({ready:()=>auth.authStateReady(),localAvailable:()=>{try{return canUseLocalStorage(window.localStorage)}catch{return false}},setLocal:()=>setPersistence(auth,browserLocalPersistence)});
@@ -27,8 +32,16 @@ export const sessionPreparation=prepareSession();
 let sessionRefresh=null,lastSessionRefresh=0;
 export function refreshSession(){const user=auth.currentUser;if(!user||!navigator.onLine)return Promise.resolve();if(sessionRefresh)return sessionRefresh;if(Date.now()-lastSessionRefresh<30000)return Promise.resolve();lastSessionRefresh=Date.now();sessionRefresh=user.getIdToken().catch(()=>{}).finally(()=>{sessionRefresh=null});return sessionRefresh}
 const googleProvider=()=>new GoogleAuthProvider();
-export const google=createGoogleSignIn({preferRedirect:redirectHere,redirect:async()=>{await prepareSession();return signInWithRedirect(auth,googleProvider(),browserPopupRedirectResolver)},popup:()=>signInWithPopup(auth,googleProvider(),browserPopupRedirectResolver)});
-export const restoreGoogleRedirect=()=>redirectHere?getRedirectResult(auth,browserPopupRedirectResolver):Promise.resolve(null);
+export const google=createGoogleSignIn({preferRedirect:redirectHere,redirect:()=>{location.assign(beginGoogleRedirect())},popup:()=>signInWithPopup(auth,googleProvider(),browserPopupRedirectResolver)});
+export async function restoreGoogleRedirect(){
+ if(!googleReturning)return null;
+ if(googleReturnError)throw googleReturnError;
+ const token=googleReturnToken;googleReturnToken=null;
+ if(!token)return null;
+ await prepareSession();
+ if(auth.currentUser)return null;
+ return signInWithCredential(auth,GoogleAuthProvider.credential(token));
+}
 export async function emailLogin(email,password,signup){
  await prepareSession();
  if(signup){
