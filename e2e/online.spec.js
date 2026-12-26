@@ -40,8 +40,19 @@ test('verified users reserve unique handles, challenge, play a ranked checkmate 
  await signup(white,0); console.log('White signed up');
  await signup(black,1); console.log('Black signed up');
  await white.bringToFront();
- await white.getByPlaceholder('@username').fill(handles[1]);
- await white.getByRole('button',{name:'Find',exact:true}).click(); console.log('Search submitted');
+ // Mobile-style live prefix search: no Find press required. Select the
+ // real opponent from the suggestions before issuing a challenge.
+ await white.getByPlaceholder('@username').fill('@'+handles[1].slice(0,-3).toUpperCase());
+ const suggestion=white.locator('.search-suggestion').filter({hasText:handles[1]});
+ await expect(suggestion).toBeVisible();
+ await expect(suggestion).toContainText('Black Test');
+ await expect(suggestion).toContainText('🇬🇧');
+ await expect(suggestion).toContainText('Unrated');
+ await white.getByPlaceholder('@username').fill('zznotfound'+stamp.slice(-6));
+ await expect(white.locator('#player-search-results')).toContainText('No matching players');
+ await white.getByPlaceholder('@username').fill(handles[1].slice(0,-2));
+ await suggestion.click();
+ await expect(white.locator('.search-selected')).toContainText('Selected opponent');
  await expect(white.locator('.player-card')).toContainText('Black Test');
  await white.getByRole('button',{name:'Challenge',exact:true}).click(); console.log('Challenge clicked');
  await black.bringToFront();

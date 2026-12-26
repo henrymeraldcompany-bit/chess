@@ -193,3 +193,21 @@ body{background:radial-gradient(ellipse at 80% 0%,#243c2a 0%,#101710 58%);line-h
 .auth-notice{line-height:1.5}
 .auth-persistence-hint{line-height:1.45;color:#bac8b9}
 .auth-card label{display:grid;gap:6px}
+
+/* Live username suggestions: compact, touch-friendly, and independent of the
+   rest of the online dashboard's incoming-challenge refreshes. */
+.player-search-card{min-width:0;align-content:start}
+#player-search-results{min-width:0}
+.search-feedback,.search-caption{font-size:12px;color:var(--muted);line-height:1.5}
+.search-suggestions{display:grid;gap:5px;margin-top:8px;max-height:340px;overflow-y:auto;overscroll-behavior:contain;padding:2px}
+.search-suggestion{width:100%;display:flex;align-items:center;text-align:left;gap:9px;padding:9px;background:#172119;min-height:60px}
+.search-suggestion:hover,.search-suggestion:focus-visible{background:#2d3b2b;border-color:var(--green)}
+.search-suggestion .avatar{flex:0 0 38px;width:38px;height:38px;font-size:22px}
+.search-suggestion .player-info{display:grid;gap:3px}
+.search-suggestion .player-info small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search-rating{font-size:15px;font-weight:800;color:var(--green);text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums}
+.search-rating small{display:block;font-size:10px;font-weight:500}
+.search-selected{border:1px solid #526a43;padding:10px;border-radius:12px;background:#253325}
+.search-selected .player-card{border:0}
+.search-selected .ghost{width:100%;font-size:12px;padding:9px}
+@media(max-width:360px){.search-selected .player-card{flex-wrap:wrap}.search-selected .player-card .primary{width:100%}}
