@@ -19,9 +19,9 @@ test('unconfigured primary callback goes to same-project Firebase auth host unti
  assert(!needsGoogleAlias('127.0.0.1'));
 });
 
-test('GitHub Pages uses the official Firebase auth host regardless of primary callback setting',()=>{
- assert(needsGoogleAlias('henrymeraldcompany-bit.github.io'));
- assert(needsGoogleAlias('henrymeraldcompany-bit.github.io',true));
+test('GitHub Pages signs in directly through a popup without navigation',()=>{
+ assert(!needsGoogleAlias('henrymeraldcompany-bit.github.io'));
+ assert(!needsGoogleAlias('henrymeraldcompany-bit.github.io',true));
  assert(!useGoogleRedirect('henrymeraldcompany-bit.github.io'));
  assert(!needsGoogleAlias('example.github.io'));
 });

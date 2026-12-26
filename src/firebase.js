@@ -17,8 +17,8 @@ export const googleRequiresAlias=needsGoogleAlias(location.hostname,import.meta.
 const redirectHere=!emulated&&!googleRequiresAlias&&useGoogleRedirect(location.hostname);
 // Prefer durable local browser storage for the PWA. Firebase still discovers
 // and migrates its prior IndexedDB session; all storage and credentials remain
-// managed by Firebase Auth. Do not initialize cross-origin redirect helpers
-// on the GitHub/custom alias where Google never returns.
+// managed by Firebase Auth. On GitHub Pages the explicit popup resolver
+// opens the Firebase OAuth helper and returns to the same Pages session.
 export const auth=initializeAuth(app,{persistence:[browserLocalPersistence,indexedDBLocalPersistence,browserSessionPersistence],...(redirectHere?{popupRedirectResolver:browserPopupRedirectResolver}:{})}),db=getFirestore(app),functions=getFunctions(app,'us-central1');
 if(emulated){connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});connectFirestoreEmulator(db,'127.0.0.1',8080);connectFunctionsEmulator(functions,'127.0.0.1',5001)}
 const ranked=workerEnabled?createRankedClient(auth,workerUrl.replace(/\/$/,'')):null;
